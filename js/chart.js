@@ -13,7 +13,7 @@ import {
   TEMP_COLOR,
   displayTempF,
   formatHour12,
-} from './nws.js';
+} from './nws.js?v=20261229b';
 
 const TEMP_HEIGHT = 266;
 const PRECIP_HEIGHT = 296;
