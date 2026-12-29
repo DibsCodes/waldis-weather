@@ -1,7 +1,10 @@
-/* SVG charts for Waldi's Weather, built as horizontal tapes of 5 AM → 5 AM days.
-   - temperature + humidity: cubic lines, hourly dots, value labels, night shading
-   - precipitation: type-shaded area, hourly dots/labels, per-type total bars
-   Only the tape moves when swiping; the page and controls stay fixed. */
+/* SVG forecast tapes for Waldi's Weather.
+   Each chart is one continuous multi-day tape moving under a fixed viewing
+   window. Y axes and horizontal gridlines stay fixed; curves, dots, labels,
+   night bands, totals bars and time rulers slide together.
+
+   - temperature + humidity: cubic Hermite curves, hourly dots, value labels, night shading
+   - precipitation: type-shaded area, hourly dots/labels, per-type totals bars */
 
 import {
   HUMID_COLOR,
@@ -14,7 +17,13 @@ import {
 
 const TEMP_HEIGHT = 266;
 const PRECIP_HEIGHT = 296;
+const X_LEFT = 40;
+const X_RIGHT_MARGIN = 42;
+const RULER_OVERHANG = 28;
 const PAPER_STROKE = '#f7f2e8';
+
+/* The app needs the same plot width to convert drag pixels into tape days. */
+export const TAPE_MARGIN_TOTAL = X_LEFT + X_RIGHT_MARGIN;
 
 /* ------------------------------------------------------------------ *
  *  Weather condition icons (48 × 48)
@@ -126,7 +135,7 @@ function fmtTick(value) {
   return String(Math.round(value * 10) / 10);
 }
 
-/* Monotone cubic Hermite path through points (null creates a gap).
+/* Monotone cubic Hermite path through points (null breaks the line).
    Smooth, natural bends without overshooting between hourly values. */
 function smoothPath(points) {
   let d = '';
@@ -177,7 +186,7 @@ function smoothPath(points) {
   return d.trim();
 }
 
-/* Monotone cubic sampler over evenly spaced values [v0..v(n-1)] at x = 0..n-1. */
+/* Monotone cubic sampler over evenly spaced values at index 0..n-1. */
 function monotoneSampler(values) {
   const n = values.length;
   const slope = [];
@@ -210,32 +219,6 @@ function labelStride(plotW) {
   return Math.max(1, Math.ceil(30 / (plotW / 24)));
 }
 
-function nightRects(bands, xOff, yTop, yBottom) {
-  return (bands || []).map(([start, end]) => {
-    const a = clamp(Number(start), 0, 24);
-    const b = clamp(Number(end), 0, 24);
-    if (!(b > a)) return '';
-    const x1 = xOff(a);
-    const x2 = xOff(b);
-    if (x2 - x1 < 0.5) return '';
-    return `<rect x="${x1.toFixed(1)}" y="${yTop}" width="${(x2 - x1).toFixed(1)}" height="${(yBottom - yTop).toFixed(1)}" fill="#17324a" fill-opacity=".075"/>`;
-  }).join('');
-}
-
-function timeTicks(xOff, y) {
-  return [0, 6, 12, 18, 24]
-    .map((off) => {
-      const anchor = off === 0 ? 'start' : off === 24 ? 'end' : 'middle';
-      return `<text x="${xOff(off).toFixed(1)}" y="${y}" text-anchor="${anchor}" class="c-axis">${formatHour12((5 + off) % 24)}</text>`;
-    })
-    .join('');
-}
-
-function emptyChartDay(message, width, height) {
-  return `<line x1="16" y1="${height - 16}" x2="${width - 16}" y2="${height - 16}" class="c-grid-strong"/>
-    <text x="${width / 2}" y="${height / 2}" text-anchor="middle" class="c-empty">${message}</text>`;
-}
-
 function escapeAttr(value) {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
@@ -249,9 +232,9 @@ function dotMarkup(points, color, radius = 3.2) {
   return out;
 }
 
-/* Value label beside a point, trying vertical slots around it and avoiding
-   labels already placed at the same x (temp + humidity can sit close). */
-function valueLabel({ x, y, text, color, prefer, minTop, maxBottom, placed }) {
+/* Value label beside a point; tries vertical slots and avoids labels already
+   placed at the same x (temp + humidity can sit close together). */
+function valueLabel({ x, y, text, color, prefer, minTop, maxBottom, placed, day }) {
   if (y == null || !Number.isFinite(y)) return '';
   const order = prefer === 'above'
     ? [-11, -24, 16, -37, 29, -50, 42]
@@ -275,11 +258,9 @@ function valueLabel({ x, y, text, color, prefer, minTop, maxBottom, placed }) {
     }
   }
   placed.push(chosenBox);
-  return `<text x="${x.toFixed(1)}" y="${(y + chosen).toFixed(1)}" text-anchor="middle" class="c-label" fill="${color}">${text}</text>`;
+  return `<text data-day="${day}" x="${x.toFixed(1)}" y="${(y + chosen).toFixed(1)}" text-anchor="middle" class="c-label" fill="${color}">${text}</text>`;
 }
 
-/* Split a precipitation amount into a number string and unit so multiple
-   type totals can share one unit label ("Rain 0.02 · Snow 0.01 in"). */
 function precipNumber(inches, unit) {
   const value = Math.max(0, Number(inches) || 0);
   if (unit === 'c') {
@@ -289,74 +270,105 @@ function precipNumber(inches, unit) {
   return { num: value > 0 && value < 0.005 ? '<0.01' : value.toFixed(2), unit: 'in' };
 }
 
+/* Keep a centered label inside the day window it belongs to. Without this,
+   a label for the next day's first hour could poke into the viewing window at
+   rest, and the active day's edge labels would be clipped. */
+function clampDayLabelX(rawX, text, u, dayStartX, plotW) {
+  const day = Math.floor(u / 24);
+  const slot = u % 24;
+  const half = Math.max(18, text.length * 6.3) / 2 + 1.5;
+  let x = rawX;
+  if (slot === 0) x = Math.max(x, dayStartX(day) + 2 + half);
+  if (slot === 23) x = Math.min(x, dayStartX(day + 1) - 2 - half);
+  return x;
+}
+
 /* ------------------------------------------------------------------ *
  *  Temperature + humidity tape
  * ------------------------------------------------------------------ */
 
-function buildTempDay({ W, hours, showTemp, showHumid, unit, nowOffsetHours, uid, nightBands }) {
+export function buildTempTape({ width, days, showTemp, showHumid, unit }) {
+  const W = Math.max(240, Math.round(width || 320));
   const H = TEMP_HEIGHT;
+  const X0 = X_LEFT;
+  const X1 = W - X_RIGHT_MARGIN;
+  const PLOT_W = X1 - X0;
+  const slotW = PLOT_W / 24;
+  const N = days.length;
+  const totalHours = N * 24;
+  const Y0 = 42;
+  const Y1 = H - 26;
+  const PH = Y1 - Y0;
+  const xTime = (t) => X0 + t * slotW;
+  const xHour = (u) => X0 + (u + 0.5) * slotW;
+  const dayStartX = (d) => X0 + d * PLOT_W;
+  const tapeEndX = xTime(totalHours);
 
-  const tempVals = hours.map((h) => (showTemp && h && h.tempF != null ? Math.round(displayTempF(h.tempF, unit)) : null));
-  const humVals = hours.map((h) => (showHumid && h && h.rh != null ? Math.round(h.rh) : null));
+  const hourAt = (u) => {
+    const day = days[Math.floor(u / 24)];
+    return day && day.hours ? day.hours[u % 24] || null : null;
+  };
+
+  /* One temperature scale for the whole tape keeps the left axis fixed while
+     the tape slides. Humidity always uses 0–100% on the right. */
+  const tempVals = new Array(totalHours).fill(null);
+  const humVals = new Array(totalHours).fill(null);
+  for (let u = 0; u < totalHours; u += 1) {
+    const h = hourAt(u);
+    if (showTemp && h && h.tempF != null) tempVals[u] = Math.round(displayTempF(h.tempF, unit));
+    if (showHumid && h && h.rh != null) humVals[u] = Math.round(h.rh);
+  }
   const validTemp = tempVals.filter((v) => v != null && Number.isFinite(v));
   const validHum = humVals.filter((v) => v != null && Number.isFinite(v));
   const useTemp = showTemp && validTemp.length > 0;
   const useHumid = showHumid && validHum.length > 0;
 
-  if (!useTemp && !useHumid) {
-    return emptyChartDay(showTemp || showHumid ? 'No data for this window' : 'Turn on Temp or Humidity', W, H);
-  }
-
-  const X0 = 40;
-  const X1 = W - (useHumid ? 42 : 16);
-  const Y0 = 42;
-  const Y1 = H - 26;
-  const PLOT_W = X1 - X0;
-  const PH = Y1 - Y0;
-  const xSlot = (i) => X0 + ((i + 0.5) / 24) * PLOT_W;
-  const xOff = (off) => X0 + (off / 24) * PLOT_W;
-
-  const hasNow = nowOffsetHours != null && nowOffsetHours >= 0 && nowOffsetHours <= 24;
-  const xNow = hasNow ? xOff(nowOffsetHours) : null;
-
+  const tempScale = useTemp ? niceScale(validTemp, { padding: 0.18, target: 4 }) : null;
+  const yTemp = (v) => Y1 - ((v - tempScale.min) / (tempScale.max - tempScale.min)) * PH;
   const yHum = (v) => Y1 - (v / 100) * PH;
-  let tempScale = null;
-  let yTemp = null;
-  if (useTemp) {
-    tempScale = niceScale(validTemp, { padding: 0.18, target: 4 });
-    yTemp = (v) => Y1 - ((v - tempScale.min) / (tempScale.max - tempScale.min)) * PH;
-  }
 
-  let grid = '';
-  let axisLabels = '';
-
-  for (const off of [6, 12, 18]) {
-    const x = xOff(off);
-    grid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${Y1}" class="c-grid-v"/>`;
-  }
-
+  /* ----- Fixed layer: horizontal gridlines + left/right y axes ----- */
+  let fixed = '';
   if (useTemp) {
     for (const tick of tempScale.ticks) {
       const y = yTemp(tick);
       if (y < Y0 - 1 || y > Y1 + 1) continue;
-      grid += `<line x1="${X0}" y1="${y.toFixed(1)}" x2="${X1}" y2="${y.toFixed(1)}" class="c-grid-h"/>`;
-      axisLabels += `<text x="${X0 - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" class="c-axis">${fmtTick(tick)}°</text>`;
+      fixed += `<line x1="${X0}" y1="${y.toFixed(1)}" x2="${X1}" y2="${y.toFixed(1)}" class="c-grid-h"/>`;
+      fixed += `<text x="${X0 - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" class="c-axis">${fmtTick(tick)}°</text>`;
     }
-  } else {
+  } else if (useHumid) {
     for (const pct of [0, 25, 50, 75, 100]) {
-      grid += `<line x1="${X0}" y1="${yHum(pct).toFixed(1)}" x2="${X1}" y2="${yHum(pct).toFixed(1)}" class="${pct === 0 ? 'c-grid-strong' : 'c-grid-h'}"/>`;
+      fixed += `<line x1="${X0}" y1="${yHum(pct).toFixed(1)}" x2="${X1}" y2="${yHum(pct).toFixed(1)}" class="${pct === 0 ? 'c-grid-strong' : 'c-grid-h'}"/>`;
     }
   }
-
   if (useHumid) {
     for (const pct of [0, 50, 100]) {
-      axisLabels += `<text x="${X1 + 8}" y="${(yHum(pct) + 3.5).toFixed(1)}" text-anchor="start" class="c-axis">${pct}%</text>`;
+      fixed += `<text x="${X1 + 8}" y="${(yHum(pct) + 3.5).toFixed(1)}" text-anchor="start" class="c-axis">${pct}%</text>`;
     }
   }
 
-  const tempPts = tempVals.map((v, i) => (v == null ? null : { x: xSlot(i), y: yTemp(v) }));
-  const humPts = humVals.map((v, i) => (v == null ? null : { x: xSlot(i), y: yHum(v) }));
+  /* ----- Tape layer: connected across every day boundary ----- */
+  let night = '';
+  days.forEach((day, d) => {
+    for (const [start, end] of day.nightBands || []) {
+      const a = clamp(Number(start), 0, 24);
+      const b = clamp(Number(end), 0, 24);
+      if (!(b > a)) continue;
+      const x1 = xTime(24 * d + a);
+      const x2 = xTime(24 * d + b);
+      if (x2 - x1 < 0.5) continue;
+      night += `<rect x="${x1.toFixed(1)}" y="20" width="${(x2 - x1 + 0.3).toFixed(1)}" height="${Y1 + 22 - 20}" fill="#17324a" fill-opacity=".075"/>`;
+    }
+  });
 
+  let vgrid = '';
+  for (let k = 0; k <= 4 * N; k += 1) {
+    const x = xTime(k * 6);
+    vgrid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${Y1}" class="c-grid-v"/>`;
+  }
+
+  const tempPts = tempVals.map((v, u) => (v == null ? null : { x: xHour(u), y: yTemp(v) }));
+  const humPts = humVals.map((v, u) => (v == null ? null : { x: xHour(u), y: yHum(v) }));
   let draw = '';
   if (useTemp) {
     draw += `<path d="${smoothPath(tempPts)}" fill="none" stroke="${TEMP_COLOR}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>`;
@@ -367,99 +379,139 @@ function buildTempDay({ W, hours, showTemp, showHumid, unit, nowOffsetHours, uid
     draw += dotMarkup(humPts, HUMID_COLOR);
   }
 
-  /* Hourly value labels, thinned on narrow screens. Reserve a box for the NOW
-     tag so no value label lands on top of it. */
-  const stride = labelStride(PLOT_W);
-  const nowOnLeft = hasNow && xNow > X1 - 34;
-  const nowLabelX = hasNow ? xNow + (nowOnLeft ? -5 : 5) : 0;
-  const nowObstacle = hasNow
-    ? {
-        left: nowLabelX + (nowOnLeft ? -27 : -2),
-        right: nowLabelX + (nowOnLeft ? 2 : 27),
-        top: Y0 + 1,
-        bottom: Y0 + 15,
-      }
-    : null;
-  let valueLabels = '';
-  for (let i = 0; i < 24; i += stride) {
-    const placed = nowObstacle ? [{ ...nowObstacle }] : [];
-    const x = xSlot(i);
-    if (useTemp && tempVals[i] != null) {
-      valueLabels += valueLabel({
-        x, y: yTemp(tempVals[i]), text: `${tempVals[i]}°`, color: TEMP_COLOR, prefer: 'above',
-        minTop: 21, maxBottom: H - 4, placed,
-      });
+  /* NOW only exists on today's segment (normally day 0). */
+  let nowDay = -1;
+  let nowOffset = null;
+  days.forEach((day, d) => {
+    if (day.nowOffsetHours != null) {
+      nowDay = d;
+      nowOffset = day.nowOffsetHours;
     }
-    if (useHumid && humVals[i] != null) {
-      valueLabels += valueLabel({
-        x, y: yHum(humVals[i]), text: `${humVals[i]}%`, color: HUMID_COLOR, prefer: 'below',
-        minTop: 21, maxBottom: H - 4, placed,
-      });
-    }
-  }
+  });
+  const hasSeries = useTemp || useHumid;
+  const hasNow = nowDay >= 0 && hasSeries;
+  const nowX = hasNow ? xTime(nowDay * 24 + nowOffset) : null;
 
-  let clipDef = '';
+  let futureClip = '';
   let layers = draw;
   let nowMark = '';
   if (hasNow) {
-    const clipId = `forecast-clip-temp-${uid}`;
-    clipDef = `<defs><clipPath id="${clipId}"><rect x="${xNow.toFixed(1)}" y="0" width="${(W - xNow).toFixed(1)}" height="${H}"/></clipPath></defs>`;
-    layers = `<g opacity=".38">${draw}</g><g clip-path="url(#${clipId})">${draw}</g>`;
-    nowMark = `<line x1="${xNow.toFixed(1)}" y1="${Y0 - 8}" x2="${xNow.toFixed(1)}" y2="${Y1 + 20}" class="c-now-line"/>
-      <text x="${nowLabelX.toFixed(1)}" y="${Y0 + 11}" text-anchor="${nowOnLeft ? 'end' : 'start'}" class="c-now-label">NOW</text>`;
+    futureClip = `<clipPath id="temp-future-clip"><rect x="${nowX.toFixed(1)}" y="0" width="${(tapeEndX - nowX + 2).toFixed(1)}" height="${H}"/></clipPath>`;
+    layers = `<g opacity=".38">${draw}</g><g clip-path="url(#temp-future-clip)">${draw}</g>`;
+    const nowOnLeft = nowX > dayStartX(nowDay + 1) - 34;
+    const nowLabelX = nowX + (nowOnLeft ? -5 : 5);
+    nowMark = `<line x1="${nowX.toFixed(1)}" y1="${Y0 - 8}" x2="${nowX.toFixed(1)}" y2="${Y1 + 20}" class="c-now-line"/>
+      <text data-day="${nowDay}" x="${nowLabelX.toFixed(1)}" y="${Y0 + 11}" text-anchor="${nowOnLeft ? 'end' : 'start'}" class="c-now-label">NOW</text>`;
+  }
+  const nowObstacle = hasNow
+    ? (() => {
+        const onLeft = nowX > dayStartX(nowDay + 1) - 34;
+        const lx = nowX + (onLeft ? -5 : 5);
+        return { left: lx + (onLeft ? -27 : -2), right: lx + (onLeft ? 2 : 27), top: Y0 + 1, bottom: Y0 + 15 };
+      })()
+    : null;
+
+  const stride = labelStride(PLOT_W);
+  let valueLabels = '';
+  if (hasSeries) {
+    for (let u = 0; u < totalHours; u += stride) {
+      if (!hourAt(u)) continue;
+      const d = Math.floor(u / 24);
+      const placed = nowObstacle ? [{ ...nowObstacle }] : [];
+      if (useTemp && tempVals[u] != null) {
+        const text = `${tempVals[u]}°`;
+        const x = clampDayLabelX(xHour(u), text, u, dayStartX, PLOT_W);
+        valueLabels += valueLabel({
+          x, y: yTemp(tempVals[u]), text, color: TEMP_COLOR, prefer: 'above',
+          minTop: 21, maxBottom: H - 4, placed, day: d,
+        });
+      }
+      if (useHumid && humVals[u] != null) {
+        const text = `${humVals[u]}%`;
+        const x = clampDayLabelX(xHour(u), text, u, dayStartX, PLOT_W);
+        valueLabels += valueLabel({
+          x, y: yHum(humVals[u]), text, color: HUMID_COLOR, prefer: 'below',
+          minTop: 21, maxBottom: H - 4, placed, day: d,
+        });
+      }
+    }
   }
 
-  const night = nightRects(nightBands, xOff, 20, Y1 + 22);
-  const topTimes = timeTicks(xOff, 15);
+  /* A message on the tape for every segment that has nothing to plot. */
+  let messages = '';
+  for (let d = 0; d < N; d += 1) {
+    const dayHasData = days[d].hours.some((h) => h && ((showTemp && h.tempF != null) || (showHumid && h.rh != null)));
+    if (!dayHasData) {
+      const msg = !showTemp && !showHumid ? 'Turn on Temp or Humidity' : 'No data for this window';
+      messages += `<text data-day="${d}" x="${(dayStartX(d) + PLOT_W / 2).toFixed(1)}" y="${((Y0 + Y1) / 2).toFixed(1)}" text-anchor="middle" class="c-empty">${msg}</text>`;
+    }
+  }
 
-  return `${clipDef}
-    <g>${night}${grid}</g>
-    ${topTimes}
-    ${layers}
-    ${nowMark}
-    ${valueLabels}
-    ${axisLabels}`;
-}
+  let ruler = '';
+  for (let k = 0; k <= 4 * N; k += 1) {
+    ruler += `<text x="${xTime(k * 6).toFixed(1)}" y="15" text-anchor="middle" class="c-axis">${formatHour12((5 + k * 6) % 24)}</text>`;
+  }
 
-export function buildTempTape({ width, days, showTemp, showHumid, unit }) {
-  const W = Math.max(240, Math.round(width || 320));
-  const inner = days.map((day, i) => `<g transform="translate(${(i * W).toFixed(1)} 0)">${buildTempDay({
-    W,
-    hours: day.hours,
-    showTemp,
-    showHumid,
-    unit,
-    nowOffsetHours: day.nowOffsetHours,
-    uid: `temp-${i}`,
-    nightBands: day.nightBands || [],
-  })}</g>`).join('');
-
-  return `<svg class="chart-svg" viewBox="0 0 ${W} ${TEMP_HEIGHT}" width="${W}" height="${TEMP_HEIGHT}" role="img" aria-label="Temperature and humidity tape with hourly data points, labels and night shading. Swipe sideways or use Prev day and Next day to move the tape."><g class="chart-tape">${inner}</g></svg>`;
+  const svg = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Temperature and humidity forecast tape with hourly data points, labels and night shading. Swipe sideways or use Prev day and Next day to move the tape.">
+    <defs>
+      <clipPath id="temp-plot-clip"><rect x="${X0}" y="0" width="${PLOT_W}" height="${H}"/></clipPath>
+      <clipPath id="temp-ruler-clip"><rect x="${X0 - RULER_OVERHANG}" y="0" width="${PLOT_W + 2 * RULER_OVERHANG}" height="25"/></clipPath>
+      ${futureClip}
+    </defs>
+    <g class="chart-fixed">${fixed}</g>
+    <g clip-path="url(#temp-plot-clip)">
+      <g class="chart-tape">${night}${vgrid}${layers}${nowMark}${valueLabels}${messages}</g>
+    </g>
+    <g clip-path="url(#temp-ruler-clip)">
+      <g class="chart-tape-ruler">${ruler}</g>
+    </g>
+  </svg>`;
+  return { svg, plotWidth: PLOT_W };
 }
 
 /* ------------------------------------------------------------------ *
  *  Precipitation tape
  * ------------------------------------------------------------------ */
 
-function buildPrecipDay({ W, hours, show, unit, nowOffsetHours, uid, nightBands }) {
+export function buildPrecipTape({ width, days, show, unit }) {
+  const W = Math.max(240, Math.round(width || 320));
   const H = PRECIP_HEIGHT;
-
-  const X0 = 38;
-  const X1 = W - 16;
+  const X0 = X_LEFT;
+  const X1 = W - X_RIGHT_MARGIN;
+  const PLOT_W = X1 - X0;
+  const slotW = PLOT_W / 24;
+  const N = days.length;
+  const totalHours = N * 24;
   const Y0 = 28;
   const Y1 = H - 102;
-  const PLOT_W = X1 - X0;
   const PH = Y1 - Y0;
-  const xSlot = (i) => X0 + ((i + 0.5) / 24) * PLOT_W;
-  const xOff = (off) => X0 + (off / 24) * PLOT_W;
-  const hasNow = nowOffsetHours != null && nowOffsetHours >= 0 && nowOffsetHours <= 24;
-  const xNow = hasNow ? xOff(nowOffsetHours) : null;
+  const barTop = Y1 + 7;
+  const barHeight = 14;
+  const barBottom = barTop + barHeight;
+  const LABEL_ROWS = 3;
+  const LABEL_ROW_STEP = 13;
+  const labelRowY = (row) => barBottom + 14 + row * LABEL_ROW_STEP;
+  const xLabelY = labelRowY(LABEL_ROWS - 1) + 16;
+  const xTime = (t) => X0 + t * slotW;
+  const xHour = (u) => X0 + (u + 0.5) * slotW;
+  const dayStartX = (d) => X0 + d * PLOT_W;
+  const tapeEndX = xTime(totalHours);
+  const yPct = (pct) => Y1 - (pct / 100) * PH;
 
-  /* Filter by type toggles. Height is the precipitation chance for the shown
-     types; each hour's area is split among the types present, and each hour's
-     QPF is split by the same type weights so every selected type gets a total. */
-  const filtered = hours.map((h) => {
-    if (!h) return { curve: 0, fracs: {}, parts: [], qpf: 0, typeQpf: {} };
+  const hourAt = (u) => {
+    const day = days[Math.floor(u / 24)];
+    return day && day.hours ? day.hours[u % 24] || null : null;
+  };
+
+  /* Filter the whole tape by type toggles. Height is precipitation chance for
+     the shown types; each hour's area and QPF are split by type weights. */
+  const filtered = [];
+  for (let u = 0; u < totalHours; u += 1) {
+    const h = hourAt(u);
+    if (!h) {
+      filtered.push({ curve: 0, fracs: {}, parts: [], qpf: 0, typeQpf: {} });
+      continue;
+    }
     const types = (h.types || []).filter((t) => PRECIP_META[t.key] && t.weight > 0);
     const total = types.reduce((s, t) => s + t.weight, 0);
     const enabled = types.filter((t) => show[t.key]);
@@ -475,63 +527,79 @@ function buildPrecipDay({ W, hours, show, unit, nowOffsetHours, uid, nightBands 
         if (hourQpf > 0) typeQpf[t.key] = (typeQpf[t.key] || 0) + hourQpf * (t.weight / total);
       }
     }
-    return {
+    filtered.push({
       curve,
       fracs,
       parts: Object.entries(fracs).map(([key, frac]) => ({ key, frac })),
       qpf: hourQpf * share,
       typeQpf,
-    };
+    });
+  }
+
+  const anyOn = ['rain', 'snow', 'thunder'].some((k) => show[k]);
+  const dayMax = Array.from({ length: N }, (_, d) => {
+    let max = 0;
+    for (let s = 0; s < 24; s += 1) max = Math.max(max, filtered[24 * d + s].curve);
+    return max;
   });
 
-  const maxCurve = Math.max(0, ...filtered.map((f) => f.curve));
-  const anyOn = ['rain', 'snow', 'thunder'].some((k) => show[k]);
+  let nowDay = -1;
+  let nowOffset = null;
+  days.forEach((day, d) => {
+    if (day.nowOffsetHours != null) {
+      nowDay = d;
+      nowOffset = day.nowOffsetHours;
+    }
+  });
+  const hasNow = anyOn && nowDay >= 0;
+  const nowX = hasNow ? xTime(nowDay * 24 + nowOffset) : null;
 
-  let message = '';
-  if (!anyOn) message = 'Turn on Rain, Snow, or Thunder';
-  else if (maxCurve <= 0.01) message = 'No precipitation in this window';
-  const drawAreas = message === '';
-
-  const yPct = (pct) => Y1 - (pct / 100) * PH;
-  const barTop = Y1 + 7;
-  const barHeight = 14;
-  const barBottom = barTop + barHeight;
-  const LABEL_ROWS = 3;
-  const LABEL_ROW_STEP = 13;
-  const labelRowY = (row) => barBottom + 14 + row * LABEL_ROW_STEP;
-  const xLabelY = labelRowY(LABEL_ROWS - 1) + 16;
-
-  let grid = '';
+  /* ----- Fixed layer: horizontal gridlines + percent y axis ----- */
+  let fixed = '';
   for (const pct of [0, 25, 50, 75, 100]) {
-    grid += `<line x1="${X0}" y1="${yPct(pct).toFixed(1)}" x2="${X1}" y2="${yPct(pct).toFixed(1)}" class="${pct === 0 ? 'c-grid-strong' : 'c-grid-h'}"/>`;
+    fixed += `<line x1="${X0}" y1="${yPct(pct).toFixed(1)}" x2="${X1}" y2="${yPct(pct).toFixed(1)}" class="${pct === 0 ? 'c-grid-strong' : 'c-grid-h'}"/>`;
   }
-  for (const off of [6, 12, 18]) {
-    const x = xOff(off);
-    grid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${barBottom + 2}" class="c-grid-v"/>`;
+  for (const pct of [0, 50, 100]) {
+    fixed += `<text x="${X0 - 8}" y="${(yPct(pct) + 3.5).toFixed(1)}" text-anchor="end" class="c-axis">${pct}%</text>`;
   }
 
-  const yLabels = [0, 50, 100]
-    .map((pct) => `<text x="${X0 - 8}" y="${(yPct(pct) + 3.5).toFixed(1)}" text-anchor="end" class="c-axis">${pct}%</text>`)
-    .join('');
-  const xLabels = timeTicks(xOff, xLabelY);
+  /* ----- Tape layer: continuous across every day boundary ----- */
+  let night = '';
+  days.forEach((day, d) => {
+    for (const [start, end] of day.nightBands || []) {
+      const a = clamp(Number(start), 0, 24);
+      const b = clamp(Number(end), 0, 24);
+      if (!(b > a)) continue;
+      const x1 = xTime(24 * d + a);
+      const x2 = xTime(24 * d + b);
+      if (x2 - x1 < 0.5) continue;
+      night += `<rect x="${x1.toFixed(1)}" y="8" width="${(x2 - x1 + 0.3).toFixed(1)}" height="${barBottom + 3 - 8}" fill="#17324a" fill-opacity=".075"/>`;
+    }
+  });
+
+  let vgrid = '';
+  for (let k = 0; k <= 4 * N; k += 1) {
+    const x = xTime(k * 6);
+    vgrid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${barBottom + 2}" class="c-grid-v"/>`;
+  }
 
   let areaMarkup = '';
-  if (drawAreas) {
+  if (anyOn) {
     const values = filtered.map((f) => f.curve);
     const evalCurve = monotoneSampler(values);
     const SAMPLES_PER_HOUR = 4;
-    const steps = 24 * SAMPLES_PER_HOUR;
+    const steps = totalHours * SAMPLES_PER_HOUR;
     const stack = Object.fromEntries(PRECIP_ORDER.map((key) => [key, []]));
     const topPts = [];
 
     for (let s = 0; s <= steps; s += 1) {
-      const u = s / SAMPLES_PER_HOUR;
-      const t = clamp(u - 0.5, 0, 23);
+      const tHours = s / SAMPLES_PER_HOUR;
+      const t = clamp(tHours - 0.5, 0, totalHours - 1);
       const i0 = Math.floor(t);
       const fracT = t - i0;
-      const i1 = Math.min(23, i0 + 1);
+      const i1 = Math.min(totalHours - 1, i0 + 1);
       const value = clamp(evalCurve(t), 0, 100);
-      const x = X0 + (u / 24) * PLOT_W;
+      const x = X0 + tHours * slotW;
       const curveHeight = (value / 100) * PH;
       let cumulative = 0;
 
@@ -553,194 +621,183 @@ function buildPrecipDay({ W, hours, show, unit, nowOffsetHours, uid, nightBands 
       if (!pts.some((p) => p.thickness > 0.02)) continue;
       const topPath = pts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.top.toFixed(1)}`).join('');
       const bottomPath = [...pts].reverse().map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.bottom.toFixed(1)}`).join('');
-      const d = `${topPath}${bottomPath.replace(/^M/, 'L')}Z`;
-      areaMarkup += `<path d="${d}" fill="${PRECIP_META[key].color}" fill-opacity=".78"/>`;
+      areaMarkup += `<path d="${topPath}${bottomPath.replace(/^M/, 'L')}Z" fill="${PRECIP_META[key].color}" fill-opacity=".78"/>`;
     }
 
     const topLine = `<path d="${topPts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')}" fill="none" stroke="#1c3a56" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
-    const hourlyDots = filtered.map((f, i) => (hours[i] ? { x: xSlot(i), y: yPct(clamp(f.curve, 0, 100)) } : null));
+    const hourlyDots = filtered.map((f, u) => (hourAt(u) ? { x: xHour(u), y: yPct(clamp(f.curve, 0, 100)) } : null));
     areaMarkup = areaMarkup + topLine + dotMarkup(hourlyDots, '#1c3a56', 3.1);
   }
 
-  /* Hourly percentage labels above the curve (thinned on narrow screens). */
-  let valueLabels = '';
+  let futureClip = '';
+  let layers = areaMarkup;
+  let nowMark = '';
+  if (hasNow) {
+    futureClip = `<clipPath id="precip-future-clip"><rect x="${nowX.toFixed(1)}" y="0" width="${(tapeEndX - nowX + 2).toFixed(1)}" height="${H}"/></clipPath>`;
+    layers = `<g opacity=".42">${areaMarkup}</g><g clip-path="url(#precip-future-clip)">${areaMarkup}</g>`;
+    nowMark = `<line x1="${nowX.toFixed(1)}" y1="${Y0 - 6}" x2="${nowX.toFixed(1)}" y2="${barBottom + 2}" class="c-now-line"/>`;
+  }
+
+  /* Hourly percentage labels (thinned on narrow screens, skipped on dry days). */
   const stride = labelStride(PLOT_W);
-  if (drawAreas) {
-    for (let i = 0; i < 24; i += stride) {
-      if (!hours[i]) continue;
-      const y = yPct(clamp(filtered[i].curve, 0, 100)) - 11;
-      valueLabels += `<text x="${xSlot(i).toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" class="c-label" fill="#17324a">${Math.round(filtered[i].curve)}%</text>`;
+  let valueLabels = '';
+  if (anyOn) {
+    for (let u = 0; u < totalHours; u += stride) {
+      if (!hourAt(u)) continue;
+      const d = Math.floor(u / 24);
+      if (dayMax[d] <= 0.01) continue;
+      const text = `${Math.round(filtered[u].curve)}%`;
+      const x = clampDayLabelX(xHour(u), text, u, dayStartX, PLOT_W);
+      const y = yPct(clamp(filtered[u].curve, 0, 100)) - 11;
+      valueLabels += `<text data-day="${d}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" class="c-label" fill="#17324a">${text}</text>`;
     }
   }
 
-  /* Group contiguous wet hours into events; keep a QPF total per selected type. */
-  const events = [];
-  let current = null;
-  filtered.forEach((f, i) => {
-    if (f.qpf > 0.0001) {
-      if (!current) current = { start: i, end: i, qpf: 0, weights: {}, typeQpf: {} };
-      current.end = i;
-      current.qpf += f.qpf;
-      for (const [key, amount] of Object.entries(f.typeQpf)) {
-        current.typeQpf[key] = (current.typeQpf[key] || 0) + amount;
-      }
-      for (const part of f.parts) current.weights[part.key] = (current.weights[part.key] || 0) + f.curve * part.frac;
-    } else if (current) {
-      events.push(current);
-      current = null;
-    }
-  });
-  if (current) events.push(current);
-
-  const barRects = events.map((event) => {
-    const x1 = xOff(event.start) + 1.5;
-    const x2 = Math.max(x1 + 5, xOff(event.end + 1) - 1.5);
-    return { x1, x2, width: Math.max(5, x2 - x1) };
-  });
-
+  /* Totals bars: grouped within each 5 AM → 5 AM segment so labels stay
+     readable inside a viewing window, but positioned in absolute tape
+     coordinates so they slide continuously. */
+  const CHAR_W = 5.8;
+  const insideLabelY = barTop + 10.7;
   let barDefs = '';
   let bars = '';
-  const barLabels = [];
-  const CHAR_W = 5.8;
-  const rowBoxes = Array.from({ length: LABEL_ROWS }, () => []);
-  const insideLabelY = barTop + 10.7;
-  const minLabelX = X0 - 2;
-  const maxLabelX = W - 5;
+  let barLabels = '';
 
-  (drawAreas ? events : []).forEach((event, idx) => {
-    if (event.qpf <= 0.0001) return;
-    const { x1, x2, width: barW } = barRects[idx];
-    const cx = (x1 + x2) / 2;
-    const dominant = Object.entries(event.weights).sort((a, b) => b[1] - a[1])[0]?.[0] || 'rain';
-
-    /* One total per selected precipitation type in this wet period. Amounts
-       are the period's QPF apportioned by each hour's type weights. */
-    let pieces = PRECIP_ORDER
-      .map((key) => ({ key, q: event.typeQpf[key] || 0, meta: PRECIP_META[key] }))
-      .filter((p) => p.q > 0.00005);
-    if (!pieces.length) pieces = [{ key: dominant, q: event.qpf, meta: PRECIP_META[dominant] || PRECIP_META.rain }];
-
-    const partTotal = pieces.reduce((sum, p) => sum + p.q, 0) || 1;
-    const unitName = precipNumber(event.qpf, unit).unit;
-    const counted = pieces.map((p) => ({ ...p, num: precipNumber(p.q, unit).num }));
-    const fullLabel = counted.length === 1
-      ? `${counted[0].meta.label} ${counted[0].num} ${unitName}`
-      : `${counted.map((p) => `${p.meta.label} ${p.num}`).join(' · ')} ${unitName}`;
-    const shortLabel = counted.length === 1
-      ? `${counted[0].num} ${unitName}`
-      : `${counted.map((p) => p.num).join(' · ')} ${unitName}`;
-    const fullW = fullLabel.length * CHAR_W;
-    const shortW = shortLabel.length * CHAR_W;
-
-    if (counted.length > 1) {
-      /* Multi-type bar: outer pill clipped around colored segments. */
-      const clipId = `bar-clip-${uid}-${idx}`;
-      barDefs += `<defs><clipPath id="${clipId}"><rect x="${x1.toFixed(1)}" y="${barTop}" width="${barW.toFixed(1)}" height="${barHeight}" rx="${barHeight / 2}"/></clipPath></defs>`;
-      let segments = '';
-      let cursor = x1;
-      counted.forEach((p) => {
-        const w = barW * (p.q / partTotal);
-        segments += `<rect x="${cursor.toFixed(1)}" y="${barTop}" width="${(w + 0.3).toFixed(1)}" height="${barHeight}" fill="${p.meta.color}" fill-opacity=".58"/>`;
-        cursor += w;
-      });
-      bars += `<g clip-path="url(#${clipId})">${segments}</g><rect data-bar="1" x="${x1.toFixed(1)}" y="${barTop}" width="${barW.toFixed(1)}" height="${barHeight}" rx="${barHeight / 2}" fill="none" stroke="rgba(23,50,74,.42)" stroke-width="1.1"/>`;
-    } else {
-      const meta = counted[0].meta;
-      bars += `<rect data-bar="1" x="${x1.toFixed(1)}" y="${barTop}" width="${barW.toFixed(1)}" height="${barHeight}" rx="${barHeight / 2}" fill="${meta.color}" fill-opacity=".17" stroke="${meta.color}" stroke-opacity=".8" stroke-width="1.1"/>`;
+  for (let d = 0; d < N; d += 1) {
+    const events = [];
+    let current = null;
+    for (let s = 0; s < 24; s += 1) {
+      const f = filtered[24 * d + s];
+      if (f.qpf > 0.0001) {
+        if (!current) current = { start: s, end: s, qpf: 0, weights: {}, typeQpf: {} };
+        current.end = s;
+        current.qpf += f.qpf;
+        for (const [key, amount] of Object.entries(f.typeQpf)) {
+          current.typeQpf[key] = (current.typeQpf[key] || 0) + amount;
+        }
+        for (const part of f.parts) current.weights[part.key] = (current.weights[part.key] || 0) + f.curve * part.frac;
+      } else if (current) {
+        events.push(current);
+        current = null;
+      }
     }
+    if (current) events.push(current);
+    if (!events.length) continue;
 
-    /* Label placement, in order of preference:
-         1. full label inside the bar (if it fits)
-         2. full label on a row directly below the bars — centred under the bar
-            (nudged in bounds) on the first available row, then tucked beside it
-         3. short amount-only label inside the bar
-         4. short amount-only label on a row below the bars
-       This guarantees every bar gets a readable label, including multi-type bars. */
-    const rowFree = (row, left, right) => rowBoxes[row].every((box) => right + 6 <= box.left || left >= box.right + 6);
-    const tryInside = (text, width) => {
-      if (barW >= width + 8) return { text, x: cx, anchor: 'middle', y: insideLabelY };
-      return null;
-    };
-    const tryRow = (text, width) => {
-      if (width <= maxLabelX - minLabelX) {
-        for (let row = 0; row < LABEL_ROWS; row += 1) {
-          const left = Math.max(minLabelX, Math.min(cx - width / 2, maxLabelX - width));
-          if (rowFree(row, left, left + width)) {
-            rowBoxes[row].push({ left, right: left + width });
-            return { text, x: left + width / 2, anchor: 'middle', y: labelRowY(row) };
+    const barRects = events.map((event) => {
+      const x1 = xTime(24 * d + event.start) + 1.5;
+      const x2 = Math.max(x1 + 5, xTime(24 * d + event.end + 1) - 1.5);
+      return { x1, x2, width: Math.max(5, x2 - x1) };
+    });
+
+    const rowBoxes = Array.from({ length: LABEL_ROWS }, () => []);
+    const minLabelX = dayStartX(d) + 2;
+    const maxLabelX = dayStartX(d + 1) - 2;
+
+    events.forEach((event, idx) => {
+      if (event.qpf <= 0.0001) return;
+      const { x1, x2, width: barW } = barRects[idx];
+      const cx = (x1 + x2) / 2;
+      const dominant = Object.entries(event.weights).sort((a, b) => b[1] - a[1])[0]?.[0] || 'rain';
+
+      let pieces = PRECIP_ORDER
+        .map((key) => ({ key, q: event.typeQpf[key] || 0, meta: PRECIP_META[key] }))
+        .filter((p) => p.q > 0.00005);
+      if (!pieces.length) pieces = [{ key: dominant, q: event.qpf, meta: PRECIP_META[dominant] || PRECIP_META.rain }];
+
+      const partTotal = pieces.reduce((sum, p) => sum + p.q, 0) || 1;
+      const unitName = precipNumber(event.qpf, unit).unit;
+      const counted = pieces.map((p) => ({ ...p, num: precipNumber(p.q, unit).num }));
+      const fullLabel = counted.length === 1
+        ? `${counted[0].meta.label} ${counted[0].num} ${unitName}`
+        : `${counted.map((p) => `${p.meta.label} ${p.num}`).join(' · ')} ${unitName}`;
+      const shortLabel = counted.length === 1
+        ? `${counted[0].num} ${unitName}`
+        : `${counted.map((p) => p.num).join(' · ')} ${unitName}`;
+      const fullW = fullLabel.length * CHAR_W;
+      const shortW = shortLabel.length * CHAR_W;
+
+      if (counted.length > 1) {
+        const clipId = `bar-clip-${d}-${idx}`;
+        barDefs += `<clipPath id="${clipId}"><rect x="${x1.toFixed(1)}" y="${barTop}" width="${barW.toFixed(1)}" height="${barHeight}" rx="${barHeight / 2}"/></clipPath>`;
+        let segments = '';
+        let cursor = x1;
+        counted.forEach((p) => {
+          const w = barW * (p.q / partTotal);
+          segments += `<rect x="${cursor.toFixed(1)}" y="${barTop}" width="${(w + 0.3).toFixed(1)}" height="${barHeight}" fill="${p.meta.color}" fill-opacity=".58"/>`;
+          cursor += w;
+        });
+        bars += `<g clip-path="url(#${clipId})">${segments}</g><rect data-bar="1" data-day="${d}" x="${x1.toFixed(1)}" y="${barTop}" width="${barW.toFixed(1)}" height="${barHeight}" rx="${barHeight / 2}" fill="none" stroke="rgba(23,50,74,.42)" stroke-width="1.1"/>`;
+      } else {
+        const meta = counted[0].meta;
+        bars += `<rect data-bar="1" data-day="${d}" x="${x1.toFixed(1)}" y="${barTop}" width="${barW.toFixed(1)}" height="${barHeight}" rx="${barHeight / 2}" fill="${meta.color}" fill-opacity=".17" stroke="${meta.color}" stroke-opacity=".8" stroke-width="1.1"/>`;
+      }
+
+      const rowFree = (row, left, right) => rowBoxes[row].every((box) => right + 6 <= box.left || left >= box.right + 6);
+      const tryInside = (text, width) => (barW >= width + 8 ? { text, x: cx, anchor: 'middle', y: insideLabelY } : null);
+      const tryRow = (text, width) => {
+        if (width <= maxLabelX - minLabelX) {
+          for (let row = 0; row < LABEL_ROWS; row += 1) {
+            const left = Math.max(minLabelX, Math.min(cx - width / 2, maxLabelX - width));
+            if (rowFree(row, left, left + width)) {
+              rowBoxes[row].push({ left, right: left + width });
+              return { text, x: left + width / 2, anchor: 'middle', y: labelRowY(row) };
+            }
           }
         }
-      }
-      for (let row = 0; row < LABEL_ROWS; row += 1) {
-        let left = x2 + 6;
-        if (left >= minLabelX && left + width <= maxLabelX && rowFree(row, left, left + width)) {
-          rowBoxes[row].push({ left, right: left + width });
-          return { text, x: left, anchor: 'start', y: labelRowY(row) };
+        for (let row = 0; row < LABEL_ROWS; row += 1) {
+          let left = x2 + 6;
+          if (left >= minLabelX && left + width <= maxLabelX && rowFree(row, left, left + width)) {
+            rowBoxes[row].push({ left, right: left + width });
+            return { text, x: left, anchor: 'start', y: labelRowY(row) };
+          }
+          left = x1 - 6 - width;
+          if (left >= minLabelX && left + width <= maxLabelX && rowFree(row, left, left + width)) {
+            rowBoxes[row].push({ left, right: left + width });
+            return { text, x: left + width, anchor: 'end', y: labelRowY(row) };
+          }
         }
-        left = x1 - 6 - width;
-        if (left >= minLabelX && left + width <= maxLabelX && rowFree(row, left, left + width)) {
-          rowBoxes[row].push({ left, right: left + width });
-          return { text, x: left + width, anchor: 'end', y: labelRowY(row) };
-        }
+        return null;
+      };
+
+      const chosen = tryInside(fullLabel, fullW)
+        || tryRow(fullLabel, fullW)
+        || tryInside(shortLabel, shortW)
+        || tryRow(shortLabel, shortW);
+
+      if (chosen) {
+        barLabels += `<text data-day="${d}" x="${chosen.x.toFixed(1)}" y="${chosen.y.toFixed(1)}" text-anchor="${chosen.anchor}" class="c-bar-label">${chosen.text}</text>`;
       }
-      return null;
-    };
+    });
+  }
 
-    const chosen = tryInside(fullLabel, fullW)
-      || tryRow(fullLabel, fullW)
-      || tryInside(shortLabel, shortW)
-      || tryRow(shortLabel, shortW);
-
-    if (chosen) {
-      barLabels.push(`<text x="${chosen.x.toFixed(1)}" y="${chosen.y.toFixed(1)}" text-anchor="${chosen.anchor}" class="c-bar-label">${chosen.text}</text>`);
-    }
-  });
-
-  let clipDef = '';
-  let layers = '';
-  if (drawAreas) {
-    if (hasNow) {
-      const clipId = `forecast-clip-precip-${uid}`;
-      clipDef = `<defs><clipPath id="${clipId}"><rect x="${xNow.toFixed(1)}" y="0" width="${(W - xNow).toFixed(1)}" height="${H}"/></clipPath></defs>`;
-      layers = `<g opacity=".42">${areaMarkup}</g><g clip-path="url(#${clipId})">${areaMarkup}</g>`;
-    } else {
-      layers = areaMarkup;
+  /* A message in the middle of each dry or disabled segment. */
+  let messages = '';
+  for (let d = 0; d < N; d += 1) {
+    const msg = !anyOn ? 'Turn on Rain, Snow, or Thunder' : dayMax[d] <= 0.01 ? 'No precipitation in this window' : '';
+    if (msg) {
+      messages += `<text data-day="${d}" x="${(dayStartX(d) + PLOT_W / 2).toFixed(1)}" y="${((Y0 + Y1) / 2 + 4).toFixed(1)}" text-anchor="middle" class="c-empty">${msg}</text>`;
     }
   }
 
-  const nowMark = hasNow
-    ? `<line x1="${xNow.toFixed(1)}" y1="${Y0 - 6}" x2="${xNow.toFixed(1)}" y2="${barBottom + 2}" class="c-now-line"/>`
-    : '';
+  let ruler = '';
+  for (let k = 0; k <= 4 * N; k += 1) {
+    ruler += `<text x="${xTime(k * 6).toFixed(1)}" y="${xLabelY}" text-anchor="middle" class="c-axis">${formatHour12((5 + k * 6) % 24)}</text>`;
+  }
 
-  const note = message
-    ? `<text x="${((X0 + X1) / 2).toFixed(1)}" y="${((Y0 + Y1) / 2 + 4).toFixed(1)}" text-anchor="middle" class="c-empty">${message}</text>`
-    : '';
-
-  const night = nightRects(nightBands, xOff, 8, barBottom + 3);
-
-  return `${clipDef}${barDefs}
-    <g>${night}${grid}</g>
-    ${layers}
-    ${nowMark}
-    ${valueLabels}
-    ${bars}
-    ${barLabels.join('')}
-    ${yLabels}
-    ${xLabels}
-    ${note}`;
-}
-
-export function buildPrecipTape({ width, days, show, unit }) {
-  const W = Math.max(240, Math.round(width || 320));
-  const inner = days.map((day, i) => `<g transform="translate(${(i * W).toFixed(1)} 0)">${buildPrecipDay({
-    W,
-    hours: day.hours,
-    show,
-    unit,
-    nowOffsetHours: day.nowOffsetHours,
-    uid: `precip-${i}`,
-    nightBands: day.nightBands || [],
-  })}</g>`).join('');
-
-  return `<svg class="chart-svg" viewBox="0 0 ${W} ${PRECIP_HEIGHT}" width="${W}" height="${PRECIP_HEIGHT}" role="img" aria-label="Precipitation chance tape shaded by rain, snow, or thunder, with hourly data points, percentage labels and totals for each selected precipitation type. Swipe sideways or use Prev day and Next day to move the tape."><g class="chart-tape">${inner}</g></svg>`;
+  const svg = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Precipitation chance forecast tape shaded by rain, snow, or thunder, with hourly data points, percentage labels and totals for each selected precipitation type. Swipe sideways or use Prev day and Next day to move the tape.">
+    <defs>
+      <clipPath id="precip-plot-clip"><rect x="${X0}" y="0" width="${PLOT_W}" height="${H}"/></clipPath>
+      <clipPath id="precip-ruler-clip"><rect x="${X0 - RULER_OVERHANG}" y="${xLabelY - 18}" width="${PLOT_W + 2 * RULER_OVERHANG}" height="${H - (xLabelY - 18)}"/></clipPath>
+      ${futureClip}
+      ${barDefs}
+    </defs>
+    <g class="chart-fixed">${fixed}</g>
+    <g clip-path="url(#precip-plot-clip)">
+      <g class="chart-tape">${night}${vgrid}${layers}${nowMark}${valueLabels}${messages}${bars}${barLabels}</g>
+    </g>
+    <g clip-path="url(#precip-ruler-clip)">
+      <g class="chart-tape-ruler">${ruler}</g>
+    </g>
+  </svg>`;
+  return { svg, plotWidth: PLOT_W };
 }

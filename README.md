@@ -21,7 +21,7 @@ Value labels show every hour on wide screens and thin to every 2–3 hours on na
 ## How the tape moves
 
 - Swipe or drag **either chart window** (touch or mouse), use **Prev day / Next day**, or focus a chart window and press `←` / `→`.
-- Only the forecast tape translates. The header, date controls, toggles, and viewing-window frames stay exactly where they are. The date label, weather icon, high/low and footnote update to the day nearest the window centre as the tape slides.
+- Only the forecast tape translates: curves, dots, labels, night shading, totals bars and time rulers slide together as one continuous strip, connected across every 5 AM day boundary. The header, date controls, toggles, viewing-window frames, left/right Y-axis labels and horizontal gridlines stay exactly where they are. The date label, weather icon, high/low and footnote update to the day nearest the window centre as the tape slides.
 - A quick flick moves one day from where the gesture started; a slow drag settles on whichever day is nearest. There is light rubber-band resistance past the first and last day.
 - Days run from today through the last complete 5 AM → 5 AM window the weather.gov forecast covers (currently about seven days); Prev/Next disable at the ends.
 - **Today** jumps back to the present day's 5 AM → 5 AM tape.

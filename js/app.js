@@ -53,12 +53,12 @@ const state = {
   now: null,
   index: 0,
   width: 0,
-  offsetPx: 0,
+  plotW: 0,
+  offsetDays: 0,
   animRaf: 0,
   animTo: null,
   drag: null,
-  tempTape: null,
-  precipTape: null,
+  tapes: [],
   historyFailed: false,
   requestId: 0,
   refreshing: false,
@@ -415,9 +415,9 @@ function updateDayUI() {
  * ------------------------------------------------------------------ */
 
 function applyTapeTransforms() {
-  const transform = `translate(${(-state.offsetPx).toFixed(2)} 0)`;
-  if (state.tempTape) state.tempTape.setAttribute('transform', transform);
-  if (state.precipTape) state.precipTape.setAttribute('transform', transform);
+  const offsetPx = state.offsetDays * state.plotW;
+  const transform = `translate(${(-offsetPx).toFixed(2)} 0)`;
+  for (const tape of state.tapes) tape.setAttribute('transform', transform);
 }
 
 function renderTapes() {
@@ -427,63 +427,67 @@ function renderTapes() {
   const W = Math.max(240, Math.round(measured));
   state.width = W;
   state.index = clamp(state.index, 0, state.days.length - 1);
-  state.offsetPx = state.index * W;
+  state.offsetDays = state.index;
 
-  els.tempWindow.innerHTML = buildTempTape({
+  const tempTape = buildTempTape({
     width: W,
     days: state.days,
     showTemp: state.toggles.temp,
     showHumid: state.toggles.humid,
     unit: state.unit,
   });
-  els.precipWindow.innerHTML = buildPrecipTape({
+  const precipTape = buildPrecipTape({
     width: W,
     days: state.days,
     show: { rain: state.toggles.rain, snow: state.toggles.snow, thunder: state.toggles.thunder },
     unit: state.unit,
   });
-  state.tempTape = els.tempWindow.querySelector('.chart-tape');
-  state.precipTape = els.precipWindow.querySelector('.chart-tape');
+
+  els.tempWindow.innerHTML = tempTape.svg;
+  els.precipWindow.innerHTML = precipTape.svg;
+  state.plotW = tempTape.plotWidth;
+  state.tapes = [
+    ...els.tempWindow.querySelectorAll('.chart-tape, .chart-tape-ruler'),
+    ...els.precipWindow.querySelectorAll('.chart-tape, .chart-tape-ruler'),
+  ];
 
   applyTapeTransforms();
   syncToggleButtons();
   updateDayUI();
 }
 
-function setTapeOffset(offset) {
-  state.offsetPx = offset;
+function setTapeOffset(days) {
+  state.offsetDays = days;
   applyTapeTransforms();
-  const W = state.width;
-  if (!W || !state.days.length) return;
-  const nearest = clamp(Math.round(offset / W), 0, state.days.length - 1);
+  if (!state.days.length) return;
+  const nearest = clamp(Math.round(days), 0, state.days.length - 1);
   if (nearest !== state.index) {
     state.index = nearest;
     updateDayUI();
   }
 }
 
-function animateTapeTo(targetOffset, targetIndex) {
+function animateTapeToDay(targetIndex) {
   if (state.animRaf) cancelAnimationFrame(state.animRaf);
-  const start = state.offsetPx;
-  const distance = targetOffset - start;
-  const W = state.width || 1;
+  const start = state.offsetDays;
   const target = clamp(targetIndex, 0, state.days.length - 1);
+  const distance = target - start;
 
   const finish = () => {
     state.animRaf = 0;
     state.animTo = null;
-    state.offsetPx = targetOffset;
+    state.offsetDays = target;
     applyTapeTransforms();
     state.index = target;
     updateDayUI();
   };
 
-  if (Math.abs(distance) < 0.5 || prefersReducedMotion()) {
+  if (Math.abs(distance) < 0.0005 || prefersReducedMotion()) {
     finish();
     return;
   }
 
-  const duration = clamp(260 + (Math.abs(distance) / W) * 90, 260, 560);
+  const duration = clamp(260 + Math.abs(distance) * 90, 260, 560);
   const t0 = performance.now();
   state.animTo = target;
   updateDayUI();
@@ -502,9 +506,8 @@ function animateTapeTo(targetOffset, targetIndex) {
 }
 
 function goToIndex(target) {
-  if (!state.days.length || !state.width) return;
-  const index = clamp(target, 0, state.days.length - 1);
-  animateTapeTo(index * state.width, index);
+  if (!state.days.length) return;
+  animateTapeToDay(clamp(target, 0, state.days.length - 1));
 }
 
 function goToRelative(delta) {
@@ -523,12 +526,13 @@ function onPointerDown(event) {
     cancelAnimationFrame(state.animRaf);
     state.animRaf = 0;
     state.animTo = null;
+    updateDayUI();
   }
   state.drag = {
     pointerId: event.pointerId,
     el: event.currentTarget,
     startX: event.clientX,
-    startOffset: state.offsetPx,
+    startOffset: state.offsetDays,
     lastX: event.clientX,
     lastT: performance.now(),
     velocity: 0,
@@ -546,8 +550,8 @@ function onPointerDown(event) {
 function onPointerMove(event) {
   const drag = state.drag;
   if (!drag || event.pointerId !== drag.pointerId) return;
-  const W = state.width;
-  if (!W) return;
+  const plotW = state.plotW;
+  if (!plotW) return;
   const now = performance.now();
   const dx = event.clientX - drag.startX;
   if (Math.abs(dx) > 3) drag.moved = true;
@@ -560,8 +564,8 @@ function onPointerMove(event) {
     drag.lastT = now;
   }
 
-  const maxOffset = (state.days.length - 1) * W;
-  let raw = drag.startOffset - dx;
+  const maxOffset = state.days.length - 1;
+  let raw = drag.startOffset - dx / plotW;
   // Light resistance when pulling past the first or last day.
   if (raw < 0) raw *= 0.32;
   else if (raw > maxOffset) raw = maxOffset + (raw - maxOffset) * 0.32;
@@ -575,12 +579,11 @@ function settleDrag(cancelled) {
   if (!drag) return;
   state.drag = null;
   drag.el.classList.remove('is-dragging');
-  const W = state.width;
-  if (!W) return;
+  if (!state.plotW) return;
 
   const maxIndex = state.days.length - 1;
-  const startIndex = clamp(Math.round(drag.startOffset / W), 0, maxIndex);
-  const current = state.offsetPx / W;
+  const startIndex = clamp(Math.round(drag.startOffset), 0, maxIndex);
+  const current = state.offsetDays;
   const nearest = clamp(Math.round(current), 0, maxIndex);
   const idle = performance.now() - drag.lastT;
   const velocity = cancelled || idle > 90 ? 0 : drag.velocity;
@@ -593,7 +596,7 @@ function settleDrag(cancelled) {
     // fast drag across most of the viewing window.
     target = clamp(startIndex + (velocity < 0 ? 1 : -1), 0, maxIndex);
   }
-  animateTapeTo(target * W, target);
+  animateTapeToDay(target);
 }
 
 function onPointerUp(event) {
