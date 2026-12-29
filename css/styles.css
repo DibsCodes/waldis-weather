@@ -733,6 +733,12 @@ h1 {
   stroke-dasharray: none;
 }
 
+.c-tick {
+  stroke: rgba(23, 50, 74, 0.2);
+  stroke-width: 0.9;
+  stroke-linecap: round;
+}
+
 .c-grid-strong {
   stroke: rgba(23, 50, 74, 0.18);
   stroke-width: 1.1;

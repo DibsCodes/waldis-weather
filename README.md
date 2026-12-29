@@ -13,8 +13,8 @@ The page is fixed and sized to fit the viewport. Only the graphs slide — like 
 - **Top bar** — Waldi's Weather mark + a **°F / °C** toggle.
 - **Day header** — place name, relative day ("Today · Tuesday"), weather icon, high/low temperatures.
 - **Day controls** — `◀ Prev day` · **date label** (e.g. `Wed, Dec 30`) · `Next day ▶`, with a **Today** button under the date to jump back to the present day.
-- **Temperature + humidity tape** (top viewing window) — Catmull-Rom spline curves through hourly points, hourly dots, value labels (`43°`, `78%`), night shading, thin vertical gridlines every hour, a top time ruler and a bottom time ruler shared with the precipitation tape. **TEMP** and **HUMIDITY** toggles sit underneath.
-- **Precipitation tape** (bottom viewing window) — precipitation percentage as the height of a smooth Catmull-Rom curve, area shaded by type (**rain** green, **snow** blue, **thunder** gold), hourly dots and percentage labels, night shading, thin vertical gridlines every hour, and total bars along the bottom. **RAIN**, **SNOW**, and **THUNDER** toggles sit underneath.
+- **Temperature + humidity tape** (top viewing window) — Catmull-Rom spline curves through hourly points, hourly dots, value labels (`43°`, `78%`), night shading, thin vertical gridlines every hour with tick marks at both ends, a top time ruler labelled every 3 hours and a bottom time ruler shared with the precipitation tape. **TEMP** and **HUMIDITY** toggles sit underneath.
+- **Precipitation tape** (bottom viewing window) — precipitation percentage as the height of a smooth Catmull-Rom curve, area shaded by type (**rain** green, **snow** blue, **thunder** gold), hourly dots and percentage labels, night shading, thin vertical gridlines every hour with tick marks at both ends, and total bars along the bottom. **RAIN**, **SNOW**, and **THUNDER** toggles sit underneath.
 
 Value labels show every hour on wide screens and thin to every 2–3 hours on narrow screens so numbers never collide. Toggles and units are remembered locally; toggling everything off shows a short prompt instead of an empty graph.
 

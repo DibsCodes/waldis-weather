@@ -15,13 +15,13 @@ import {
   parseDwml,
   placeLabel,
   zonedNow,
-} from './nws.js?v=20261229e';
+} from './nws.js?v=20261229f';
 import {
   buildPrecipTape,
   buildTempTape,
   conditionIconSvg,
   conditionLabel,
-} from './chart.js?v=20261229e';
+} from './chart.js?v=20261229f';
 
 const STORAGE = {
   place: 'waldis-weather:app:place:v2',

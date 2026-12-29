@@ -13,13 +13,14 @@ import {
   TEMP_COLOR,
   displayTempF,
   formatHour12,
-} from './nws.js?v=20261229e';
+} from './nws.js?v=20261229f';
 
 const TEMP_HEIGHT = 266;
 const PRECIP_HEIGHT = 296;
 const X_LEFT = 40;
 const X_RIGHT_MARGIN = 42;
-const RULER_OVERHANG = 28;
+const MAX_RULER_OVERHANG = 28;
+const TICK_LENGTH = 4;
 const PAPER_STROKE = '#f7f2e8';
 
 /* The app needs the same plot width to convert drag pixels into tape days. */
@@ -133,6 +134,22 @@ function niceScale(values, { padding = 0.16, target = 4 } = {}) {
 
 function fmtTick(value) {
   return String(Math.round(value * 10) / 10);
+}
+
+/* Time ruler labels every 3 hours: 5 AM, 8 AM, 11 AM, 2 PM, … Compact
+   single-letter suffixes keep the rhythm readable on very narrow phones. */
+function rulerTimeLabel(hour, compact) {
+  const text = formatHour12(hour);
+  if (!compact) return text;
+  return text.replace(' AM', 'a').replace(' PM', 'p');
+}
+
+function rulerLabels(totalHours, compact) {
+  const labels = [];
+  for (let h = 0; h <= totalHours; h += 3) {
+    labels.push({ xTime: h, text: rulerTimeLabel((5 + h) % 24, compact) });
+  }
+  return labels;
 }
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -301,6 +318,9 @@ export function buildTempTape({ width, days, showTemp, showHumid, unit, height }
   const xHour = (u) => X0 + (u + 0.5) * slotW;
   const dayStartX = (d) => X0 + d * PLOT_W;
   const tapeEndX = xTime(totalHours);
+  const spacing3 = slotW * 3;
+  const compactRuler = spacing3 < 34;
+  const rulerOverhang = Math.min(MAX_RULER_OVERHANG, spacing3 / 2);
 
   const hourAt = (u) => {
     const day = days[Math.floor(u / 24)];
@@ -360,10 +380,14 @@ export function buildTempTape({ width, days, showTemp, showHumid, unit, height }
   });
 
   let vgrid = '';
+  let ticks = '';
   for (let h = 0; h <= totalHours; h += 1) {
     const x = xTime(h);
+    const xf = x.toFixed(1);
     const major = h % 6 === 0;
-    vgrid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${Y1}" class="${major ? 'c-grid-v' : 'c-grid-v c-grid-v--hour'}"/>`;
+    vgrid += `<line x1="${xf}" y1="${Y0}" x2="${xf}" y2="${Y1}" class="${major ? 'c-grid-v' : 'c-grid-v c-grid-v--hour'}"/>`;
+    ticks += `<line x1="${xf}" y1="${(Y0 - TICK_LENGTH).toFixed(1)}" x2="${xf}" y2="${Y0}" class="c-tick"/>`
+      + `<line x1="${xf}" y1="${Y1}" x2="${xf}" y2="${(Y1 + TICK_LENGTH).toFixed(1)}" class="c-tick"/>`;
   }
 
   const tempPts = tempVals.map((v, u) => (v == null ? null : { x: xHour(u), y: yTemp(v) }));
@@ -452,19 +476,19 @@ export function buildTempTape({ width, days, showTemp, showHumid, unit, height }
   }
 
   let ruler = '';
-  for (let k = 0; k <= 4 * N; k += 1) {
-    ruler += `<text x="${xTime(k * 6).toFixed(1)}" y="15" text-anchor="middle" class="c-axis">${formatHour12((5 + k * 6) % 24)}</text>`;
+  for (const label of rulerLabels(totalHours, compactRuler)) {
+    ruler += `<text x="${xTime(label.xTime).toFixed(1)}" y="15" text-anchor="middle" class="c-axis">${label.text}</text>`;
   }
 
   const svg = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Temperature and humidity forecast tape with hourly data points, labels and night shading. Swipe sideways or use Prev day and Next day to move the tape.">
     <defs>
       <clipPath id="temp-plot-clip"><rect x="${X0}" y="0" width="${PLOT_W}" height="${H}"/></clipPath>
-      <clipPath id="temp-ruler-clip"><rect x="${X0 - RULER_OVERHANG}" y="0" width="${PLOT_W + 2 * RULER_OVERHANG}" height="25"/></clipPath>
+      <clipPath id="temp-ruler-clip"><rect x="${(X0 - rulerOverhang).toFixed(1)}" y="0" width="${(PLOT_W + 2 * rulerOverhang).toFixed(1)}" height="25"/></clipPath>
       ${futureClip}
     </defs>
     <g class="chart-fixed">${fixed}</g>
     <g clip-path="url(#temp-plot-clip)">
-      <g class="chart-tape">${night}${vgrid}${layers}${nowMark}${valueLabels}${messages}</g>
+      <g class="chart-tape">${night}${vgrid}${ticks}${layers}${nowMark}${valueLabels}${messages}</g>
     </g>
     <g clip-path="url(#temp-ruler-clip)">
       <g class="chart-tape-ruler">${ruler}</g>
@@ -506,6 +530,9 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
   const xHour = (u) => X0 + (u + 0.5) * slotW;
   const dayStartX = (d) => X0 + d * PLOT_W;
   const tapeEndX = xTime(totalHours);
+  const spacing3 = slotW * 3;
+  const compactRuler = spacing3 < 34;
+  const rulerOverhang = Math.min(MAX_RULER_OVERHANG, spacing3 / 2);
   const yPct = (pct) => Y1 - (pct / 100) * PH;
 
   const hourAt = (u) => {
@@ -588,10 +615,14 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
   });
 
   let vgrid = '';
+  let ticks = '';
   for (let h = 0; h <= totalHours; h += 1) {
     const x = xTime(h);
+    const xf = x.toFixed(1);
     const major = h % 6 === 0;
-    vgrid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${barBottom + 2}" class="${major ? 'c-grid-v' : 'c-grid-v c-grid-v--hour'}"/>`;
+    vgrid += `<line x1="${xf}" y1="${Y0}" x2="${xf}" y2="${Y1}" class="${major ? 'c-grid-v' : 'c-grid-v c-grid-v--hour'}"/>`;
+    ticks += `<line x1="${xf}" y1="${(Y0 - TICK_LENGTH).toFixed(1)}" x2="${xf}" y2="${Y0}" class="c-tick"/>`
+      + `<line x1="${xf}" y1="${Y1}" x2="${xf}" y2="${(Y1 + TICK_LENGTH).toFixed(1)}" class="c-tick"/>`;
   }
 
   let areaMarkup = '';
@@ -795,20 +826,20 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
   }
 
   let ruler = '';
-  for (let k = 0; k <= 4 * N; k += 1) {
-    ruler += `<text x="${xTime(k * 6).toFixed(1)}" y="${xLabelY}" text-anchor="middle" class="c-axis">${formatHour12((5 + k * 6) % 24)}</text>`;
+  for (const label of rulerLabels(totalHours, compactRuler)) {
+    ruler += `<text x="${xTime(label.xTime).toFixed(1)}" y="${xLabelY}" text-anchor="middle" class="c-axis">${label.text}</text>`;
   }
 
   const svg = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Precipitation chance forecast tape shaded by rain, snow, or thunder, with hourly data points, percentage labels and totals for each selected precipitation type. Swipe sideways or use Prev day and Next day to move the tape.">
     <defs>
       <clipPath id="precip-plot-clip"><rect x="${X0}" y="0" width="${PLOT_W}" height="${H}"/></clipPath>
-      <clipPath id="precip-ruler-clip"><rect x="${X0 - RULER_OVERHANG}" y="${xLabelY - 18}" width="${PLOT_W + 2 * RULER_OVERHANG}" height="${H - (xLabelY - 18)}"/></clipPath>
+      <clipPath id="precip-ruler-clip"><rect x="${(X0 - rulerOverhang).toFixed(1)}" y="${(xLabelY - 18).toFixed(1)}" width="${(PLOT_W + 2 * rulerOverhang).toFixed(1)}" height="${(H - (xLabelY - 18)).toFixed(1)}"/></clipPath>
       ${futureClip}
       ${barDefs}
     </defs>
     <g class="chart-fixed">${fixed}</g>
     <g clip-path="url(#precip-plot-clip)">
-      <g class="chart-tape">${night}${vgrid}${layers}${nowMark}${valueLabels}${messages}${bars}${barLabels}</g>
+      <g class="chart-tape">${night}${vgrid}${ticks}${layers}${nowMark}${valueLabels}${messages}${bars}${barLabels}</g>
     </g>
     <g clip-path="url(#precip-ruler-clip)">
       <g class="chart-tape-ruler">${ruler}</g>
