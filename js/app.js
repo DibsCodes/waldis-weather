@@ -15,13 +15,13 @@ import {
   parseDwml,
   placeLabel,
   zonedNow,
-} from './nws.js?v=20261229b';
+} from './nws.js?v=20261229c';
 import {
   buildPrecipTape,
   buildTempTape,
   conditionIconSvg,
   conditionLabel,
-} from './chart.js?v=20261229b';
+} from './chart.js?v=20261229c';
 
 const STORAGE = {
   place: 'waldis-weather:app:place:v2',
@@ -41,6 +41,10 @@ const DEFAULT_PLACE = {
 
 const DEFAULT_TOGGLES = { temp: true, humid: true, rain: true, snow: true, thunder: true };
 const IP_URL = 'https://get.geojs.io/v1/ip/geo.json';
+const CHART_MAX_TEMP = 266;
+const CHART_MAX_PRECIP = 296;
+const CHART_MIN_TEMP = 112;
+const CHART_MIN_PRECIP = 148;
 
 const state = {
   place: null,
@@ -53,6 +57,8 @@ const state = {
   now: null,
   index: 0,
   width: 0,
+  tempH: 0,
+  precipH: 0,
   plotW: 0,
   offsetDays: 0,
   animRaf: 0,
@@ -76,6 +82,7 @@ const els = {
   errorCopy: $('errorCopy'),
   retryBtn: $('retryBtn'),
   appView: $('appView'),
+  shell: document.querySelector('.app-shell'),
   placeName: $('placeName'),
   dayRelative: $('dayRelative'),
   dayIcon: $('dayIcon'),
@@ -420,17 +427,56 @@ function applyTapeTransforms() {
   for (const tape of state.tapes) tape.setAttribute('transform', transform);
 }
 
+function viewportHeight() {
+  const vv = window.visualViewport;
+  return Math.max(1, Math.round((vv && vv.height) || window.innerHeight || document.documentElement.clientHeight || 0));
+}
+
+/* Space taken by everything except the two chart windows (header, nav,
+   toggles, footnote, paddings), measured from the current layout. */
+function measureNonChartHeight() {
+  const shellH = els.shell.getBoundingClientRect().height;
+  const tempH = els.tempWindow.getBoundingClientRect().height;
+  const precipH = els.precipWindow.getBoundingClientRect().height;
+  return Math.max(0, shellH - tempH - precipH);
+}
+
+/* Fit both graphs into the visible viewport. Between the minimum and maximum
+   heights they grow with the space available; tall screens keep the original
+   full-size charts. Very short windows fall back to the minimum heights and
+   let the page scroll. */
+function targetChartHeights(nonChart) {
+  const available = viewportHeight() - nonChart - 2;
+  const maxTotal = CHART_MAX_TEMP + CHART_MAX_PRECIP;
+  const minTotal = CHART_MIN_TEMP + CHART_MIN_PRECIP;
+  if (available >= maxTotal) return { temp: CHART_MAX_TEMP, precip: CHART_MAX_PRECIP };
+  if (available >= minTotal) {
+    const progress = (available - minTotal) / (maxTotal - minTotal);
+    const temp = Math.round(CHART_MIN_TEMP + progress * (CHART_MAX_TEMP - CHART_MIN_TEMP));
+    const precip = Math.max(CHART_MIN_PRECIP, Math.floor(available - temp));
+    return { temp, precip };
+  }
+  return { temp: CHART_MIN_TEMP, precip: CHART_MIN_PRECIP };
+}
+
 function renderTapes() {
   if (!state.days.length) return;
   stopMotion();
+  // Fill the header and footnote first so the height measurement includes
+  // their real content instead of the placeholder text.
+  updateDayUI();
   const measured = els.tempWindow.getBoundingClientRect().width || 320;
   const W = Math.max(240, Math.round(measured));
+  const heights = targetChartHeights(measureNonChartHeight());
   state.width = W;
+  state.tempH = heights.temp;
+  state.precipH = heights.precip;
   state.index = clamp(state.index, 0, state.days.length - 1);
   state.offsetDays = state.index;
 
   const tempTape = buildTempTape({
     width: W,
+    height: heights.temp,
     days: state.days,
     showTemp: state.toggles.temp,
     showHumid: state.toggles.humid,
@@ -438,11 +484,14 @@ function renderTapes() {
   });
   const precipTape = buildPrecipTape({
     width: W,
+    height: heights.precip,
     days: state.days,
     show: { rain: state.toggles.rain, snow: state.toggles.snow, thunder: state.toggles.thunder },
     unit: state.unit,
   });
 
+  els.tempWindow.style.height = `${heights.temp}px`;
+  els.precipWindow.style.height = `${heights.precip}px`;
   els.tempWindow.innerHTML = tempTape.svg;
   els.precipWindow.innerHTML = precipTape.svg;
   state.plotW = tempTape.plotWidth;
@@ -656,7 +705,8 @@ function onResize() {
   state.resizeTimer = setTimeout(() => {
     if (!state.days.length) return;
     const nextWidth = Math.max(240, Math.round(els.tempWindow.getBoundingClientRect().width || 0));
-    if (nextWidth === state.width) return;
+    const heights = targetChartHeights(measureNonChartHeight());
+    if (nextWidth === state.width && heights.temp === state.tempH && heights.precip === state.precipH) return;
     if (state.animRaf) {
       cancelAnimationFrame(state.animRaf);
       state.animRaf = 0;
@@ -694,6 +744,7 @@ function bindEvents() {
   });
 
   window.addEventListener('resize', onResize);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.place && state.data && !state.refreshing && Date.now() - state.fetchedAt > 15 * 60 * 1000) {
@@ -776,6 +827,12 @@ function init() {
   syncToggleButtons();
 
   bindEvents();
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => {
+      if (state.days.length) onResize();
+    });
+  }
 
   setInterval(() => {
     if (state.place && state.data && !state.refreshing && document.visibilityState !== 'hidden') {

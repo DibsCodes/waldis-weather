@@ -13,7 +13,7 @@ import {
   TEMP_COLOR,
   displayTempF,
   formatHour12,
-} from './nws.js?v=20261229b';
+} from './nws.js?v=20261229c';
 
 const TEMP_HEIGHT = 266;
 const PRECIP_HEIGHT = 296;
@@ -135,9 +135,13 @@ function fmtTick(value) {
   return String(Math.round(value * 10) / 10);
 }
 
-/* Monotone cubic Hermite path through points (null breaks the line).
-   Smooth, natural bends without overshooting between hourly values. */
-function smoothPath(points) {
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/* Catmull-Rom spline through points (null breaks the line). It passes through
+   every hourly dot with continuous tangents, giving rounder, more flowing
+   curves than monotone Hermite. Control points are clamped to the plot so a
+   swell can never spill into the ruler or outside the axes. */
+function smoothPath(points, { yMin = -Infinity, yMax = Infinity, tension = 1 } = {}) {
   let d = '';
   let group = [];
 
@@ -154,24 +158,18 @@ function smoothPath(points) {
         slope[i] = dx[i] !== 0 ? (group[i + 1].y - group[i].y) / dx[i] : 0;
       }
       const m = new Array(n).fill(0);
-      m[0] = slope[0];
-      m[n - 1] = slope[n - 2];
+      m[0] = tension * slope[0];
+      m[n - 1] = tension * slope[n - 2];
       for (let i = 1; i < n - 1; i += 1) {
-        const s0 = slope[i - 1];
-        const s1 = slope[i];
-        if (s0 * s1 <= 0) m[i] = 0;
-        else {
-          const w1 = 2 * dx[i] + dx[i - 1];
-          const w2 = dx[i] + 2 * dx[i - 1];
-          m[i] = (w1 + w2) / (w1 / s0 + w2 / s1);
-        }
+        const spanX = group[i + 1].x - group[i - 1].x;
+        m[i] = spanX !== 0 ? tension * (group[i + 1].y - group[i - 1].y) / spanX : 0;
       }
       d += `M${group[0].x.toFixed(1)} ${group[0].y.toFixed(1)} `;
       for (let i = 0; i < n - 1; i += 1) {
         const c1x = group[i].x + dx[i] / 3;
-        const c1y = group[i].y + (m[i] * dx[i]) / 3;
+        const c1y = clamp(group[i].y + (m[i] * dx[i]) / 3, yMin, yMax);
         const c2x = group[i + 1].x - dx[i] / 3;
-        const c2y = group[i + 1].y - (m[i + 1] * dx[i]) / 3;
+        const c2y = clamp(group[i + 1].y - (m[i + 1] * dx[i]) / 3, yMin, yMax);
         d += `C${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${group[i + 1].x.toFixed(1)} ${group[i + 1].y.toFixed(1)} `;
       }
     }
@@ -186,20 +184,15 @@ function smoothPath(points) {
   return d.trim();
 }
 
-/* Monotone cubic sampler over evenly spaced values at index 0..n-1. */
-function monotoneSampler(values) {
+/* Catmull-Rom sampler over evenly spaced hourly values. */
+function smoothSampler(values, { tension = 0.85, min = 0, max = 100 } = {}) {
   const n = values.length;
-  const slope = [];
-  for (let i = 0; i < n - 1; i += 1) slope[i] = values[i + 1] - values[i];
+  if (n < 2) return () => clamp(values[0] ?? 0, min, max);
   const m = new Array(n).fill(0);
-  if (n > 1) {
-    m[0] = slope[0];
-    m[n - 1] = slope[n - 2];
-    for (let i = 1; i < n - 1; i += 1) {
-      const s0 = slope[i - 1];
-      const s1 = slope[i];
-      m[i] = s0 * s1 <= 0 ? 0 : (2 * s0 * s1) / (s0 + s1);
-    }
+  m[0] = tension * (values[1] - values[0]);
+  m[n - 1] = tension * (values[n - 1] - values[n - 2]);
+  for (let i = 1; i < n - 1; i += 1) {
+    m[i] = tension * 0.5 * (values[i + 1] - values[i - 1]);
   }
   return (t) => {
     const x = clamp(t, 0, n - 1);
@@ -207,10 +200,11 @@ function monotoneSampler(values) {
     const f = x - i;
     const f2 = f * f;
     const f3 = f2 * f;
-    return (2 * f3 - 3 * f2 + 1) * values[i]
+    const y = (2 * f3 - 3 * f2 + 1) * values[i]
       + (f3 - 2 * f2 + f) * m[i]
       + (-2 * f3 + 3 * f2) * values[i + 1]
       + (f3 - f2) * m[i + 1];
+    return clamp(y, min, max);
   };
 }
 
@@ -246,8 +240,8 @@ function valueLabel({ x, y, text, color, prefer, minTop, maxBottom, placed, day 
     return box.top >= minTop && box.bottom <= maxBottom;
   });
   const candidates = valid.length ? valid : [order[0]];
-  let chosen = candidates[0];
-  let chosenBox = boxFor(chosen);
+  let chosen = null;
+  let chosenBox = null;
   for (const off of candidates) {
     const box = boxFor(off);
     const collides = placed.some((p) => !(box.right <= p.left || box.left >= p.right || box.bottom <= p.top || box.top >= p.bottom));
@@ -257,6 +251,9 @@ function valueLabel({ x, y, text, color, prefer, minTop, maxBottom, placed, day 
       break;
     }
   }
+  // If even the alternate slots are crowded (very short screens), leave the
+  // label out rather than drawing it over another number.
+  if (chosen == null) return '';
   placed.push(chosenBox);
   return `<text data-day="${day}" x="${x.toFixed(1)}" y="${(y + chosen).toFixed(1)}" text-anchor="middle" class="c-label" fill="${color}">${text}</text>`;
 }
@@ -287,17 +284,18 @@ function clampDayLabelX(rawX, text, u, dayStartX, plotW) {
  *  Temperature + humidity tape
  * ------------------------------------------------------------------ */
 
-export function buildTempTape({ width, days, showTemp, showHumid, unit }) {
+export function buildTempTape({ width, days, showTemp, showHumid, unit, height }) {
   const W = Math.max(240, Math.round(width || 320));
-  const H = TEMP_HEIGHT;
+  const H = Math.max(108, Math.round(height || TEMP_HEIGHT));
+  const fit = clamp((H - 112) / (TEMP_HEIGHT - 112), 0, 1);
   const X0 = X_LEFT;
   const X1 = W - X_RIGHT_MARGIN;
   const PLOT_W = X1 - X0;
   const slotW = PLOT_W / 24;
   const N = days.length;
   const totalHours = N * 24;
-  const Y0 = 42;
-  const Y1 = H - 26;
+  const Y0 = Math.round(lerp(32, 42, fit));
+  const Y1 = H - Math.round(lerp(16, 26, fit));
   const PH = Y1 - Y0;
   const xTime = (t) => X0 + t * slotW;
   const xHour = (u) => X0 + (u + 0.5) * slotW;
@@ -357,7 +355,7 @@ export function buildTempTape({ width, days, showTemp, showHumid, unit }) {
       const x1 = xTime(24 * d + a);
       const x2 = xTime(24 * d + b);
       if (x2 - x1 < 0.5) continue;
-      night += `<rect x="${x1.toFixed(1)}" y="20" width="${(x2 - x1 + 0.3).toFixed(1)}" height="${Y1 + 22 - 20}" fill="#17324a" fill-opacity=".075"/>`;
+      night += `<rect x="${x1.toFixed(1)}" y="20" width="${(x2 - x1 + 0.3).toFixed(1)}" height="${H - 4 - 20}" fill="#17324a" fill-opacity=".075"/>`;
     }
   });
 
@@ -371,11 +369,11 @@ export function buildTempTape({ width, days, showTemp, showHumid, unit }) {
   const humPts = humVals.map((v, u) => (v == null ? null : { x: xHour(u), y: yHum(v) }));
   let draw = '';
   if (useTemp) {
-    draw += `<path d="${smoothPath(tempPts)}" fill="none" stroke="${TEMP_COLOR}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>`;
+    draw += `<path d="${smoothPath(tempPts, { yMin: Y0, yMax: Y1 })}" fill="none" stroke="${TEMP_COLOR}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>`;
     draw += dotMarkup(tempPts, TEMP_COLOR);
   }
   if (useHumid) {
-    draw += `<path d="${smoothPath(humPts)}" fill="none" stroke="${HUMID_COLOR}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+    draw += `<path d="${smoothPath(humPts, { yMin: Y0, yMax: Y1 })}" fill="none" stroke="${HUMID_COLOR}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
     draw += dotMarkup(humPts, HUMID_COLOR);
   }
 
@@ -400,7 +398,7 @@ export function buildTempTape({ width, days, showTemp, showHumid, unit }) {
     layers = `<g opacity=".38">${draw}</g><g clip-path="url(#temp-future-clip)">${draw}</g>`;
     const nowOnLeft = nowX > dayStartX(nowDay + 1) - 34;
     const nowLabelX = nowX + (nowOnLeft ? -5 : 5);
-    nowMark = `<line x1="${nowX.toFixed(1)}" y1="${Y0 - 8}" x2="${nowX.toFixed(1)}" y2="${Y1 + 20}" class="c-now-line"/>
+    nowMark = `<line x1="${nowX.toFixed(1)}" y1="${Y0 - 8}" x2="${nowX.toFixed(1)}" y2="${H - 6}" class="c-now-line"/>
       <text data-day="${nowDay}" x="${nowLabelX.toFixed(1)}" y="${Y0 + 11}" text-anchor="${nowOnLeft ? 'end' : 'start'}" class="c-now-label">NOW</text>`;
   }
   const nowObstacle = hasNow
@@ -414,10 +412,15 @@ export function buildTempTape({ width, days, showTemp, showHumid, unit }) {
   const stride = labelStride(PLOT_W);
   let valueLabels = '';
   if (hasSeries) {
+    let placedDay = -1;
+    let placed = [];
     for (let u = 0; u < totalHours; u += stride) {
       if (!hourAt(u)) continue;
       const d = Math.floor(u / 24);
-      const placed = nowObstacle ? [{ ...nowObstacle }] : [];
+      if (d !== placedDay) {
+        placedDay = d;
+        placed = nowObstacle && d === nowDay ? [{ ...nowObstacle }] : [];
+      }
       if (useTemp && tempVals[u] != null) {
         const text = `${tempVals[u]}°`;
         const x = clampDayLabelX(xHour(u), text, u, dayStartX, PLOT_W);
@@ -473,25 +476,31 @@ export function buildTempTape({ width, days, showTemp, showHumid, unit }) {
  *  Precipitation tape
  * ------------------------------------------------------------------ */
 
-export function buildPrecipTape({ width, days, show, unit }) {
+export function buildPrecipTape({ width, days, show, unit, height }) {
   const W = Math.max(240, Math.round(width || 320));
-  const H = PRECIP_HEIGHT;
+  const H = Math.max(140, Math.round(height || PRECIP_HEIGHT));
+  const fit = clamp((H - 148) / (PRECIP_HEIGHT - 148), 0, 1);
   const X0 = X_LEFT;
   const X1 = W - X_RIGHT_MARGIN;
   const PLOT_W = X1 - X0;
   const slotW = PLOT_W / 24;
   const N = days.length;
   const totalHours = N * 24;
-  const Y0 = 28;
-  const Y1 = H - 102;
-  const PH = Y1 - Y0;
-  const barTop = Y1 + 7;
-  const barHeight = 14;
-  const barBottom = barTop + barHeight;
+  const Y0 = Math.round(lerp(24, 28, fit));
   const LABEL_ROWS = 3;
-  const LABEL_ROW_STEP = 13;
-  const labelRowY = (row) => barBottom + 14 + row * LABEL_ROW_STEP;
-  const xLabelY = labelRowY(LABEL_ROWS - 1) + 16;
+  const LABEL_ROW_STEP = lerp(12, 13, fit);
+  const barTopGap = lerp(5, 7, fit);
+  const barHeight = 14;
+  const rowGap = lerp(9, 14, fit);
+  const xLabelGap = lerp(10, 16, fit);
+  const bottomMargin = lerp(14, 25, fit);
+  const bottomArea = barTopGap + barHeight + rowGap + (LABEL_ROWS - 1) * LABEL_ROW_STEP + xLabelGap + bottomMargin;
+  const Y1 = H - bottomArea;
+  const PH = Y1 - Y0;
+  const barTop = Y1 + barTopGap;
+  const barBottom = barTop + barHeight;
+  const labelRowY = (row) => barBottom + rowGap + row * LABEL_ROW_STEP;
+  const xLabelY = labelRowY(LABEL_ROWS - 1) + xLabelGap;
   const xTime = (t) => X0 + t * slotW;
   const xHour = (u) => X0 + (u + 0.5) * slotW;
   const dayStartX = (d) => X0 + d * PLOT_W;
@@ -586,8 +595,8 @@ export function buildPrecipTape({ width, days, show, unit }) {
   let areaMarkup = '';
   if (anyOn) {
     const values = filtered.map((f) => f.curve);
-    const evalCurve = monotoneSampler(values);
-    const SAMPLES_PER_HOUR = 4;
+    const evalCurve = smoothSampler(values, { tension: 0.7, min: 0, max: 100 });
+    const SAMPLES_PER_HOUR = 8;
     const steps = totalHours * SAMPLES_PER_HOUR;
     const stack = Object.fromEntries(PRECIP_ORDER.map((key) => [key, []]));
     const topPts = [];
@@ -601,18 +610,22 @@ export function buildPrecipTape({ width, days, show, unit }) {
       const value = clamp(evalCurve(t), 0, 100);
       const x = X0 + tHours * slotW;
       const curveHeight = (value / 100) * PH;
-      let cumulative = 0;
-
-      for (const key of PRECIP_ORDER) {
+      const rawShares = PRECIP_ORDER.map((key) => {
         const f0 = filtered[i0]?.fracs[key] || 0;
         const f1 = filtered[i1]?.fracs[key] || 0;
-        const share = f0 + (f1 - f0) * fracT;
+        return f0 + (f1 - f0) * fracT;
+      });
+      const shareTotal = rawShares.reduce((sum, share) => sum + share, 0);
+      let cumulative = 0;
+
+      PRECIP_ORDER.forEach((key, idx) => {
+        const share = shareTotal > 0 ? rawShares[idx] / shareTotal : 0;
         const thickness = curveHeight * share;
         const bottom = Y1 - cumulative;
         const top = bottom - thickness;
         stack[key].push({ x, top, bottom, thickness });
         cumulative += thickness;
-      }
+      });
       topPts.push({ x, y: Y1 - curveHeight });
     }
 
@@ -657,7 +670,7 @@ export function buildPrecipTape({ width, days, show, unit }) {
      readable inside a viewing window, but positioned in absolute tape
      coordinates so they slide continuously. */
   const CHAR_W = 5.8;
-  const insideLabelY = barTop + 10.7;
+  const insideLabelY = barTop + barHeight / 2 + 3.6;
   let barDefs = '';
   let bars = '';
   let barLabels = '';

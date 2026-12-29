@@ -8,13 +8,13 @@ A **5 AM → 5 AM** forecast tape built from the hand-drawn sketch and public br
 
 ## What's on the screen
 
-The page is fixed. Only the graphs slide — like a tape moving under two viewing windows.
+The page is fixed and sized to fit the viewport. Only the graphs slide — like a tape moving under two viewing windows.
 
 - **Top bar** — Waldi's Weather mark + a **°F / °C** toggle.
 - **Day header** — place name, relative day ("Today · Tuesday"), weather icon, high/low temperatures.
 - **Day controls** — `◀ Prev day` · **date label** (e.g. `Wed, Dec 30`) · `Next day ▶`, with a **Today** button under the date to jump back to the present day.
-- **Temperature + humidity tape** (top viewing window) — cubic Hermite curves between hourly points, hourly dots, value labels (`43°`, `78%`), night shading, a top time ruler and a bottom time ruler shared with the precipitation tape. **TEMP** and **HUMIDITY** toggles sit underneath.
-- **Precipitation tape** (bottom viewing window) — precipitation percentage as the height of a smooth curve, area shaded by type (**rain** green, **snow** blue, **thunder** gold), hourly dots and percentage labels, night shading, and total bars along the bottom. **RAIN**, **SNOW**, and **THUNDER** toggles sit underneath.
+- **Temperature + humidity tape** (top viewing window) — Catmull-Rom spline curves through hourly points, hourly dots, value labels (`43°`, `78%`), night shading, a top time ruler and a bottom time ruler shared with the precipitation tape. **TEMP** and **HUMIDITY** toggles sit underneath.
+- **Precipitation tape** (bottom viewing window) — precipitation percentage as the height of a smooth Catmull-Rom curve, area shaded by type (**rain** green, **snow** blue, **thunder** gold), hourly dots and percentage labels, night shading, and total bars along the bottom. **RAIN**, **SNOW**, and **THUNDER** toggles sit underneath.
 
 Value labels show every hour on wide screens and thin to every 2–3 hours on narrow screens so numbers never collide. Toggles and units are remembered locally; toggling everything off shows a short prompt instead of an empty graph.
 
@@ -27,7 +27,7 @@ Value labels show every hour on wide screens and thin to every 2–3 hours on na
 - **Today** jumps back to the present day's 5 AM → 5 AM tape.
 - Both viewing windows show the same tape offset, so temperature/humidity and precipitation always stay aligned.
 
-Charts are drawn directly on the dotted-paper background (no cards, borders or shadows around them), so the tape slides seamlessly through the fixed window.
+Charts are drawn directly on the dotted-paper background (no cards, borders or shadows around them), so the tape slides seamlessly through the fixed window. Both chart heights adapt to the visible viewport (and shrink their padding and chrome on short windows) so the whole page fits on screen without scrolling; the header, nav, toggles and axes stay fixed.
 
 ## Past + forecast blend (no backend)
 
@@ -50,7 +50,7 @@ On today's segment the elapsed portion is drawn faded with a dashed **NOW** mark
 - Only **rain, snow, and thunder** are graphed, matching the three toggles in the sketch. Freezing rain, sleet, and hours where the NWS gives a probability without a specific precipitation type are not shaded.
 - **Mixed-type QPF is an apportioned estimate.** weather.gov's digital forecast gives total QPF plus categorical type coverage, not separate rain/snow/liquid amounts, so a mixed period's per-type totals are split by each hour's type weights.
 
-Label placement (value labels, axes, time rulers and totals labels) is checked for overlap and clipping across multiple locations, screen widths (320–1280px) and both °F and °C.
+Label placement (value labels, axes, time rulers and totals labels) is checked for overlap and clipping across multiple locations, screen widths (320–1440px), viewport heights (568–1024px) and both °F and °C. The whole page is checked to fit the visible viewport at each size.
 
 ## Data notes and limits
 
