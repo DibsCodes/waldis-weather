@@ -1,4 +1,4 @@
-/* Waldi's Weather — a swipeable 5 AM → 5 AM forecast graph on warm dotted paper. */
+/* Waldi's Weather — a swipeable 5 AM → 5 AM forecast graph on warm paper. */
 
 @font-face {
   font-family: "Fraunces";
@@ -316,6 +316,32 @@ h1 {
   color: var(--accent-dark);
 }
 
+/* Only shown when a ?lat=…&lon=… link opens somewhere other than home */
+.linked-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 2px;
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.linked-bar a,
+.linked-bar button {
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.linked-bar a:hover,
+.linked-bar button:hover {
+  color: var(--accent-dark);
+}
+
 .day-brief {
   display: flex;
   align-items: center;
@@ -471,7 +497,7 @@ h1 {
   color: #99a4ad;
 }
 
-/* Charts sit directly on the dotted paper. Each chart window is fixed; only
+/* Charts sit directly on the paper. Each chart window is fixed; only
    the tape inside it slides horizontally. */
 
 .panel {

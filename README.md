@@ -23,6 +23,7 @@ Value labels show every hour on wide screens and thin to every 2–3 hours on na
 - Swipe or drag **either chart window** (touch or mouse), use **Prev day / Next day**, or focus a chart window and press `←` / `→`.
 - Only the forecast tape translates: curves, dots, labels, night shading, totals bars and time rulers slide together as one continuous strip, connected across every 5 AM day boundary. The header, date controls, toggles, viewing-window frames, left/right Y-axis labels and horizontal gridlines stay exactly where they are. The date label, weather icon, high/low and footnote update to the day nearest the window centre as the tape slides.
 - A quick flick moves one day from where the gesture started; a slow drag settles on whichever day is nearest. There is light rubber-band resistance past the first and last day.
+- Between midnight and 5 AM the tape opens on the one that began the previous morning (labelled **Overnight**), because that is where the current hour is. The **Today** button reads **Now** during those hours.
 - Days run from today through the last complete 5 AM → 5 AM window the weather.gov forecast covers (currently about seven days); Prev/Next disable at the ends.
 - **Today** jumps back to the present day's 5 AM → 5 AM tape.
 - Both viewing windows show the same tape offset, so temperature/humidity and precipitation always stay aligned.
@@ -43,12 +44,15 @@ On today's segment the elapsed portion is drawn faded with a dashed **NOW** mark
 ### How the precipitation graph works
 
 - With all three type toggles on, the curve height at each hour is the NWS probability of precipitation for hours where rain, snow, or thunder is forecast. When multiple types share an hour, the area is split vertically in proportion to their categorical coverage weights (`SChc` 15%, `Chc` 40%, `Lkly` 65%, `Ocnl` 65%, `Definite` 90% — the midpoints of the ranges weather.gov shows on its graph).
+- Open-Meteo stamps precipitation at the end of the hour it covers, so the app moves it back one hour to line up with the forecast.
 - For past hours, precipitation probability and amount come from Open-Meteo's recent history; type is inferred from its weather code and rain/snow amounts.
+- Hours where the NWS gives a chance without naming a type are drawn in **grey**, and sleet-only hours in **purple**. They have no toggle of their own and show whenever Rain or Snow is on.
 - Turning a type off removes that type's share of the hourly area/QPF and scales the curve to the types still shown.
-- **Totals for every selected type:** each contiguous wet period gets a bar whose QPF is apportioned by type weight for that period. A single-type period reads e.g. `Rain 0.18 in`; a mixed period lists each selected type, e.g. `Rain 0.01 · Snow 0.01 in` (or `Rain 0.4 · Snow 0.2 mm`). The bar itself is split into colored type segments for mixed periods. Turning a type off removes it from both the bar and the label.
+- **Totals for every selected type:** each contiguous wet period gets a bar whose QPF is apportioned by type weight for that period. A single-type period reads e.g. `Rain 0.18 in`; a mixed period lists each selected type, e.g. `Rain 0.08 · Snow 3.3 in` (or `Rain 2.0 mm · Snow 8.4 cm`). The bar itself is split into colored type segments for mixed periods. Turning a type off removes it from both the bar and the label.
 - **Readable labels:** if the full label fits inside its bar it sits there; otherwise it goes on the first free row directly below the bars — centred under its bar (nudged in bounds) or tucked beside it, with up to three rows reserved. The time axis sits below those rows.
-- Only **rain, snow, and thunder** are graphed, matching the three toggles in the sketch. Freezing rain, sleet, and hours where the NWS gives a probability without a specific precipitation type are not shaded.
-- **Mixed-type QPF is an apportioned estimate.** weather.gov's digital forecast gives total QPF plus categorical type coverage, not separate rain/snow/liquid amounts, so a mixed period's per-type totals are split by each hour's type weights.
+- Only **rain, snow, and thunder** have toggles, matching the sketch. Freezing rain counts as rain; sleet mixed with another type counts as that type. Grey (untyped) hours are left out of the totals.
+- **Snow totals are snow depth**, from the `api.weather.gov` gridpoint `snowfallAmount` forecast, which is what weather.gov prints on its hourly graph (inches, or cm in °C). It comes in 6-hour blocks, which are spread over the hours where snow is forecast. If no depth is available for an hour, its snow is labelled as melted water instead, e.g. `Snow 0.30 in water`. Past snow depth comes from Open-Meteo.
+- **Mixed-type QPF is an apportioned estimate.** weather.gov's digital forecast gives total QPF plus categorical type coverage, not separate liquid amounts, so a mixed period's rain and thunder totals are split by each hour's type weights.
 
 Label placement (value labels, axes, time rulers and totals labels) is checked for overlap and clipping across multiple locations, screen widths (320–1440px), viewport heights (568–1024px) and both °F and °C. The whole page is checked to fit the visible viewport at each size.
 
@@ -57,10 +61,11 @@ Label placement (value labels, axes, time rulers and totals labels) is checked f
 - **United States only.** weather.gov's National Weather Service data covers the US and its territories.
 - **Past data is recent model history, not a specific airport station.** It keeps the whole tape consistent and supplies precipitation probability, which station observations do not. It can differ slightly from the forecast at the NOW boundary.
 - **If Open-Meteo is unavailable**, the app still renders today's forecast portion and the footnote changes to "Past hours are unavailable right now".
+- **Daylight saving:** on the night clocks spring forward, 2 AM does not exist. That slot is bridged from the hours either side.
 - **Night shading** is calculated locally from the date and coordinates with the NOAA sunrise/sunset approximation; it is accurate to within a few minutes and skipped where the sun does not rise or set.
 - **Refreshing:** the page refetches every 15 minutes while visible and when you return to the tab after 15+ minutes. The most recent forecast/history is cached in `localStorage` for the current day so reopening paints immediately, then refreshes silently. Fetches only happen while the page is open — there is no background sync.
 - **Day icon** comes from the noon hour of that 5 AM → 5 AM day (or the nearest daytime hour): forecast weather types/sky cover for future hours, Open-Meteo weather code for elapsed hours.
-- weather.gov's `digitalDWML` endpoint is the "Get as XML" link on the hourly graph view, not the formal `api.weather.gov` JSON API; it could change independently. `api.weather.gov` is only used to resolve a name/time zone for bare coordinate URLs.
+- weather.gov's `digitalDWML` endpoint is the "Get as XML" link on the hourly graph view, not the formal `api.weather.gov` JSON API; it could change independently. `api.weather.gov` supplies snow depth and resolves a name/time zone for bare coordinate URLs.
 - This is an independent project, not affiliated with NOAA or the National Weather Service.
 
 ## Run locally
@@ -77,7 +82,7 @@ The live site is deployed from `main` to GitHub Pages.
 
 ## Location
 
-First visit: the app approximates the city from the IP address (geo.js) and falls back to Yonkers, NY; the result is saved locally. There is no search or location button, matching the sketch.
+First visit: the app approximates the city from the IP address (get.geojs.io) and falls back to Yonkers, NY; the result is saved locally. There is no search or location button, matching the sketch.
 
 To open a specific place, add latitude/longitude to the URL (name, state, and IANA time zone are optional; they are resolved through the NWS points API if omitted):
 
@@ -85,7 +90,7 @@ To open a specific place, add latitude/longitude to the URL (name, state, and IA
 ?lat=47.6062&lon=-122.3321&name=Seattle&state=Washington&tz=America/Los_Angeles
 ```
 
-URL parameters are read on load and left untouched.
+A link is only a visit: it does not replace the saved location. While one is open, **Back to …** returns home and **Save as home** makes the linked place the saved location.
 
 ## Project layout
 

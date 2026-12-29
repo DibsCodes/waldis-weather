@@ -13,7 +13,7 @@ import {
   TEMP_COLOR,
   displayTempF,
   formatHour12,
-} from './nws.js?v=20261229f';
+} from './nws.js?v=20261229g';
 
 const TEMP_HEIGHT = 266;
 const PRECIP_HEIGHT = 296;
@@ -67,6 +67,11 @@ const ICON_PARTS = {
     </g>`,
   snow: `<g transform="translate(0 -6)">${ICON_CLOUD}</g>
     ${snowflake(16, 40, 0.85)}${snowflake(24.5, 43, 0.7)}${snowflake(32.5, 39.5, 0.85)}`,
+  sleet: `<g transform="translate(0 -5)">${ICON_CLOUD}</g>
+    <g stroke="#3E8FC4" stroke-width="2.8" stroke-linecap="round">
+      <path d="M16 36.5l-2 7"/><path d="M33 36.5l-2 7"/>
+    </g>
+    ${snowflake(24, 41, 0.75)}`,
   thunder: `<g transform="translate(0 -5)">${ICON_CLOUD_DARK}</g>
     <g stroke="#3E8FC4" stroke-width="2.6" stroke-linecap="round">
       <path d="M11 38l-1.6 5"/><path d="M38 38l-1.6 5"/>
@@ -82,6 +87,7 @@ const CONDITION_LABELS = {
   drizzle: 'Drizzle',
   rain: 'Rain',
   snow: 'Snow',
+  sleet: 'Sleet',
   thunder: 'Thunderstorms',
 };
 
@@ -282,6 +288,16 @@ function precipNumber(inches, unit) {
     return { num: value > 0 && mm < 0.05 ? '<0.1' : mm.toFixed(1), unit: 'mm' };
   }
   return { num: value > 0 && value < 0.005 ? '<0.01' : value.toFixed(2), unit: 'in' };
+}
+
+/* Snow is depth (in / cm) wherever a depth is known, otherwise melted water. */
+function amountParts(piece, unit) {
+  if (piece.depth == null) {
+    const water = precipNumber(piece.q, unit);
+    return piece.key === 'snow' ? { num: water.num, unit: `${water.unit} water` } : water;
+  }
+  const value = unit === 'c' ? piece.depth * 2.54 : piece.depth;
+  return { num: value > 0.0005 && value < 0.05 ? '<0.1' : value.toFixed(1), unit: unit === 'c' ? 'cm' : 'in' };
 }
 
 /* Keep a centered label inside the day window it belongs to. Without this,
@@ -542,6 +558,8 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
 
   /* Filter the whole tape by type toggles. Height is precipitation chance for
      the shown types; each hour's area and QPF are split by type weights. */
+  const untoggled = Boolean(show.rain || show.snow);
+  const shown = { ...show, sleet: untoggled, other: untoggled };
   const filtered = [];
   for (let u = 0; u < totalHours; u += 1) {
     const h = hourAt(u);
@@ -551,11 +569,12 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
     }
     const types = (h.types || []).filter((t) => PRECIP_META[t.key] && t.weight > 0);
     const total = types.reduce((s, t) => s + t.weight, 0);
-    const enabled = types.filter((t) => show[t.key]);
+    const enabled = types.filter((t) => shown[t.key]);
     const enabledTotal = enabled.reduce((s, t) => s + t.weight, 0);
     const share = total > 0 ? enabledTotal / total : 0;
     const curve = clamp((Number(h.pop) || 0) * share, 0, 100);
-    const hourQpf = Math.max(0, Number(h.qpf) || 0);
+    // Hours without a named type draw their chance but stay out of the typed totals.
+    const hourQpf = types.some((t) => t.key === 'other') ? 0 : Math.max(0, Number(h.qpf) || 0);
     const fracs = {};
     const typeQpf = {};
     if (enabledTotal > 0) {
@@ -570,6 +589,8 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
       parts: Object.entries(fracs).map(([key, frac]) => ({ key, frac })),
       qpf: hourQpf * share,
       typeQpf,
+      // Undefined when the hour has no snow to measure.
+      snow: show.snow && (typeQpf.snow > 0 || h.snowIn > 0.0005) ? h.snowIn ?? null : undefined,
     });
   }
 
@@ -713,8 +734,14 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
     let current = null;
     for (let s = 0; s < 24; s += 1) {
       const f = filtered[24 * d + s];
-      if (f.qpf > 0.0001) {
-        if (!current) current = { start: s, end: s, qpf: 0, weights: {}, typeQpf: {} };
+      if (f.qpf > 0.0001 || f.snow > 0) {
+        // Never add snow depth and melted water together: start a new bar instead.
+        if (current && f.snow !== undefined && current.snow !== undefined && (f.snow === null) !== (current.snow === null)) {
+          events.push(current);
+          current = null;
+        }
+        if (!current) current = { start: s, end: s, qpf: 0, weights: {}, typeQpf: {}, snow: undefined };
+        if (f.snow !== undefined) current.snow = f.snow === null ? null : (current.snow || 0) + f.snow;
         current.end = s;
         current.qpf += f.qpf;
         for (const [key, amount] of Object.entries(f.typeQpf)) {
@@ -740,25 +767,24 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
     const maxLabelX = dayStartX(d + 1) - 2;
 
     events.forEach((event, idx) => {
-      if (event.qpf <= 0.0001) return;
       const { x1, x2, width: barW } = barRects[idx];
       const cx = (x1 + x2) / 2;
       const dominant = Object.entries(event.weights).sort((a, b) => b[1] - a[1])[0]?.[0] || 'rain';
 
       let pieces = PRECIP_ORDER
-        .map((key) => ({ key, q: event.typeQpf[key] || 0, meta: PRECIP_META[key] }))
-        .filter((p) => p.q > 0.00005);
-      if (!pieces.length) pieces = [{ key: dominant, q: event.qpf, meta: PRECIP_META[dominant] || PRECIP_META.rain }];
+        .map((key) => ({ key, q: event.typeQpf[key] || 0, depth: key === 'snow' ? event.snow ?? null : null, meta: PRECIP_META[key] }))
+        .filter((p) => p.q > 0.00005 || p.depth > 0);
+      if (!pieces.length) pieces = [{ key: dominant, q: event.qpf, depth: null, meta: PRECIP_META[dominant] || PRECIP_META.rain }];
 
       const partTotal = pieces.reduce((sum, p) => sum + p.q, 0) || 1;
-      const unitName = precipNumber(event.qpf, unit).unit;
-      const counted = pieces.map((p) => ({ ...p, num: precipNumber(p.q, unit).num }));
-      const fullLabel = counted.length === 1
-        ? `${counted[0].meta.label} ${counted[0].num} ${unitName}`
-        : `${counted.map((p) => `${p.meta.label} ${p.num}`).join(' · ')} ${unitName}`;
-      const shortLabel = counted.length === 1
-        ? `${counted[0].num} ${unitName}`
-        : `${counted.map((p) => p.num).join(' · ')} ${unitName}`;
+      const counted = pieces.map((p) => ({ ...p, ...amountParts(p, unit) }));
+      // One shared unit goes at the end; differing units are spelled out per type.
+      const sameUnit = counted.every((p) => p.unit === counted[0].unit);
+      const amounts = (named) => counted
+        .map((p) => `${named ? `${p.meta.label} ` : ''}${p.num}${sameUnit ? '' : ` ${p.unit}`}`)
+        .join(' · ') + (sameUnit ? ` ${counted[0].unit}` : '');
+      const fullLabel = amounts(true);
+      const shortLabel = amounts(false);
       const fullW = fullLabel.length * CHAR_W;
       const shortW = shortLabel.length * CHAR_W;
 

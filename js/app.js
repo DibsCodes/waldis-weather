@@ -9,23 +9,24 @@ import {
   fetchDwml,
   fetchHistory,
   fetchNwsPoint,
+  fetchSnowBlocks,
   formatDateShort,
   formatTemp,
   formatWeekday,
   parseDwml,
   placeLabel,
   zonedNow,
-} from './nws.js?v=20261229f';
+} from './nws.js?v=20261229g';
 import {
   buildPrecipTape,
   buildTempTape,
   conditionIconSvg,
   conditionLabel,
-} from './chart.js?v=20261229f';
+} from './chart.js?v=20261229g';
 
 const STORAGE = {
   place: 'waldis-weather:app:place:v2',
-  cache: 'waldis-weather:app:cache:v2',
+  cache: 'waldis-weather:app:cache:v3',
   unit: 'waldis-weather:app:unit:v1',
   toggles: 'waldis-weather:app:toggles:v1',
 };
@@ -50,6 +51,7 @@ const state = {
   place: null,
   data: null,
   history: null,
+  snow: null,
   fetchedAt: 0,
   unit: 'f',
   toggles: { ...DEFAULT_TOGGLES },
@@ -69,6 +71,7 @@ const state = {
   requestId: 0,
   refreshing: false,
   attemptPlace: null,
+  linked: false,
   resizeTimer: 0,
   toastTimer: 0,
 };
@@ -85,6 +88,9 @@ const els = {
   shell: document.querySelector('.app-shell'),
   placeName: $('placeName'),
   dayRelative: $('dayRelative'),
+  linkedBar: $('linkedBar'),
+  goHome: $('goHome'),
+  saveHome: $('saveHome'),
   dayIcon: $('dayIcon'),
   dayHigh: $('dayHigh'),
   dayLow: $('dayLow'),
@@ -182,6 +188,35 @@ function readUrlPlace() {
   };
 }
 
+function samePoint(a, b) {
+  return Boolean(a && b
+    && Math.abs(Number(a.latitude) - Number(b.latitude)) < 0.001
+    && Math.abs(Number(a.longitude) - Number(b.longitude)) < 0.001);
+}
+
+/* A ?lat=…&lon=… link is a visit, not a move: it never replaces the saved
+   location unless the viewer chooses to save it. */
+function syncLinkedBar() {
+  els.linkedBar.hidden = !state.linked;
+  if (!state.linked) return;
+  const saved = readJson(STORAGE.place, null);
+  els.goHome.textContent = saved ? `Back to ${placeLabel(saved)}` : 'Back to my location';
+}
+
+function saveLinkedAsHome() {
+  if (!state.place) return;
+  writeJson(STORAGE.place, state.place);
+  try {
+    localStorage.removeItem(STORAGE.cache); // It holds the old home's forecast.
+  } catch {
+    /* Ignore. */
+  }
+  state.linked = false;
+  syncLinkedBar();
+  renderTapes();
+  showToast(`${placeLabel(state.place)} is now your home location.`);
+}
+
 async function resolvePlace(raw) {
   let place = normalizePlace(raw);
   if (!place.name || !place.timezone) {
@@ -245,11 +280,12 @@ function setRefreshing(value) {
   if (state.data) els.appView.setAttribute('aria-busy', value ? 'true' : 'false');
 }
 
-function saveCache(place, xml, history, today, fetchedAt) {
+function saveCache(place, xml, history, snow, today, fetchedAt) {
   writeJson(STORAGE.cache, {
     place,
     xml,
     history: history ? [...history.entries()] : null,
+    snow,
     today,
     fetchedAt,
   });
@@ -272,24 +308,22 @@ async function loadPlace(rawPlace, { silent = false, showErrorOnFail = true } = 
   try {
     const place = await resolvePlace(rawPlace);
     const now = zonedNow(place.timezone);
-    const needsHistory = now.hour > 5;
+    // History only matters for the elapsed part of the current 5 AM → 5 AM window,
+    // which before 5 AM is the one that began yesterday.
+    const needsHistory = now.hour !== 5;
 
-    // History only matters for the elapsed part of today's 5 AM → 5 AM window.
     const historyPromise = needsHistory
       ? fetchHistory(place.latitude, place.longitude, place.timezone).catch(() => null)
       : Promise.resolve(null);
-    const [xml, freshHistory] = await Promise.all([
+    const [xml, freshHistory, freshSnow] = await Promise.all([
       fetchDwml(place.latitude, place.longitude),
       historyPromise,
+      fetchSnowBlocks(place.latitude, place.longitude).catch(() => null),
     ]);
     const data = parseDwml(xml);
     if (reqId !== state.requestId) return false;
 
-    const samePlace = Boolean(
-      state.place &&
-      Math.abs(state.place.latitude - place.latitude) < 0.001 &&
-      Math.abs(state.place.longitude - place.longitude) < 0.001
-    );
+    const samePlace = samePoint(state.place, place);
 
     let history = needsHistory ? freshHistory : null;
     let historyFailed = false;
@@ -298,9 +332,13 @@ async function loadPlace(rawPlace, { silent = false, showErrorOnFail = true } = 
       if (samePlace && state.history) history = state.history;
     }
 
+    // Keep the last known snow depths if only that request failed.
+    const snow = freshSnow || (samePlace ? state.snow : null);
+
     const days = buildDays({
       data,
       history,
+      snow,
       now,
       latitude: place.latitude,
       longitude: place.longitude,
@@ -313,14 +351,17 @@ async function loadPlace(rawPlace, { silent = false, showErrorOnFail = true } = 
     state.place = place;
     state.data = data;
     state.history = history;
+    state.snow = snow;
     state.historyFailed = historyFailed;
     state.fetchedAt = Date.now();
     state.now = now;
     state.days = days;
     state.index = clamp(samePlace ? previousIndex : 0, 0, days.length - 1);
 
-    writeJson(STORAGE.place, place);
-    saveCache(place, xml, history, now.date, state.fetchedAt);
+    if (!state.linked) {
+      writeJson(STORAGE.place, place);
+      saveCache(place, xml, history, snow, now.date, state.fetchedAt);
+    }
 
     showApp();
     renderTapes();
@@ -392,7 +433,12 @@ function updateDayUI() {
   const dateLabel = formatDateShort(day.startDate);
 
   els.placeName.textContent = placeLabel(state.place);
-  els.dayRelative.textContent = index === 0 ? `Today · ${weekday}` : index === 1 ? `Tomorrow · ${weekday}` : weekday;
+  const relative = { '-1': 'Overnight', 0: 'Today', 1: 'Tomorrow' }[day.dayOffset];
+  els.dayRelative.textContent = relative ? `${relative} · ${weekday}` : weekday;
+  const overnight = state.days[0].dayOffset < 0;
+  els.todayBtn.textContent = overnight ? 'Now' : 'Today';
+  els.todayBtn.title = overnight ? 'Back to now' : 'Back to today';
+  syncLinkedBar();
   els.navDate.textContent = dateLabel;
 
   const kind = day.iconKind || 'partly';
@@ -730,6 +776,7 @@ function bindEvents() {
     else boot();
   });
 
+  els.saveHome.addEventListener('click', saveLinkedAsHome);
   els.prevDay.addEventListener('click', () => goToRelative(-1));
   els.nextDay.addEventListener('click', () => goToRelative(1));
   els.todayBtn.addEventListener('click', () => goToIndex(0));
@@ -756,6 +803,7 @@ function bindEvents() {
 async function boot() {
   const urlPlace = readUrlPlace();
   if (urlPlace) {
+    state.linked = !samePoint(urlPlace, readJson(STORAGE.place, null));
     showLoading();
     await loadPlace(urlPlace);
     return;
@@ -768,9 +816,11 @@ async function boot() {
       const data = parseDwml(cache.xml);
       const history = Array.isArray(cache.history) ? new Map(cache.history) : null;
       const now = zonedNow(cachedPlace.timezone);
+      const snow = Array.isArray(cache.snow) ? cache.snow : null;
       const days = buildDays({
         data,
         history,
+        snow,
         now,
         latitude: cachedPlace.latitude,
         longitude: cachedPlace.longitude,
@@ -780,6 +830,7 @@ async function boot() {
         state.place = cachedPlace;
         state.data = data;
         state.history = history;
+        state.snow = snow;
         state.fetchedAt = Number(cache.fetchedAt) || Date.now();
         state.now = now;
         state.days = days;

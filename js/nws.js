@@ -19,12 +19,16 @@ export const STATE_ABBR = {
   'Northern Mariana Islands': 'MP',
 };
 
-export const PRECIP_ORDER = ['rain', 'snow', 'thunder'];
+/* `sleet` and `other` have no toggle of their own. `other` marks hours where the
+   NWS gives a chance of precipitation without naming a type. */
+export const PRECIP_ORDER = ['rain', 'snow', 'thunder', 'sleet', 'other'];
 
 export const PRECIP_META = {
   rain: { label: 'Rain', color: '#4f9a6b' },
   snow: { label: 'Snow', color: '#4d8fd6' },
   thunder: { label: 'Thunder', color: '#e0a23a' },
+  sleet: { label: 'Sleet', color: '#8d74b8' },
+  other: { label: 'Precip', color: '#94a1ab' },
 };
 
 export const TEMP_COLOR = '#d6532b';
@@ -141,6 +145,33 @@ export function wallSlotLocal(startDate, addHours) {
   return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}T${pad2(date.getUTCHours())}:00:00`;
 }
 
+/* True for wall-clock hours that never happen: 2 AM on the night clocks spring forward. */
+function isSkippedHour(localIso, timeZone) {
+  if (!timeZone) return false;
+  const date = localIso.slice(0, 10);
+  const asUtc = serialLocal(localIso) * 60000;
+  return [addDays(date, -1), addDays(date, 1)].every((day) => {
+    const instant = new Date(asUtc - offsetHoursForZone(timeZone, day) * 3600000);
+    return zonedNow(timeZone, instant).hourStart !== localIso;
+  });
+}
+
+/* Stand-in for a skipped hour, so the curves stay connected across it. */
+function bridgeHour(before, after, local) {
+  const mid = (a, b) => (a == null || b == null ? a ?? b : (a + b) / 2);
+  return {
+    ...before,
+    local,
+    date: local.slice(0, 10),
+    hour: Number(local.slice(11, 13)),
+    tempF: mid(before.tempF, after.tempF),
+    rh: mid(before.rh, after.rh),
+    pop: mid(before.pop, after.pop),
+    qpf: 0,
+    snowIn: before.snowIn == null ? null : 0,
+  };
+}
+
 function serialLocal(localIso) {
   const d = parseLocal(localIso);
   return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()) / 60000;
@@ -201,7 +232,65 @@ export async function fetchNwsPoint(latitude, longitude) {
     city: rel.city || '',
     state: rel.state || '',
     timeZone: props.timeZone || 'America/New_York',
+    gridUrl: props.forecastGridData || '',
   };
+}
+
+/* Forecast snow depth, the same numbers weather.gov prints on its hourly graph.
+   Returns [{ start, hours, inches }] blocks, usually 6 hours each. */
+export async function fetchSnowBlocks(latitude, longitude) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const { gridUrl } = await fetchNwsPoint(latitude, longitude);
+    if (!gridUrl) return null;
+    const response = await fetch(gridUrl, { signal: controller.signal });
+    if (!response.ok) return null;
+    const layer = (await response.json())?.properties?.snowfallAmount;
+    if (!Array.isArray(layer?.values) || !layer.values.length) return null;
+    const perInch = String(layer.uom || '').endsWith(':cm') ? 2.54 : 25.4;
+    return layer.values.map(({ validTime, value }) => {
+      const [start, duration = ''] = String(validTime).split('/');
+      const match = duration.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?)?/) || [];
+      return {
+        start: Date.parse(start),
+        hours: Number(match[1] || 0) * 24 + Number(match[2] || 0),
+        inches: Math.max(0, Number(value) || 0) / perInch,
+      };
+    }).filter((block) => Number.isFinite(block.start) && block.hours > 0);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* Spread each block over its hours in proportion to the snow water forecast in
+   them, so a block adds up to weather.gov's number. Hours already gone keep an
+   even share. The result has no entry for hours beyond the published blocks. */
+function snowDepthByHour(blocks, forecastByLocal, timeZone) {
+  const depth = new Map();
+  if (!timeZone) return depth;
+  for (const block of blocks || []) {
+    const locals = Array.from({ length: block.hours }, (_, i) => zonedNow(timeZone, new Date(block.start + i * 3600000)).hourStart);
+    const forecast = locals.map((local) => forecastByLocal.get(local) || null);
+    const left = forecast.filter(Boolean).length;
+    const snowWater = forecast.map((hour) => {
+      if (!hour) return 0;
+      const types = forecastTypesFor(hour);
+      const total = types.reduce((sum, t) => sum + t.weight, 0);
+      return total ? (hour.qpf || 0) * (types.find((t) => t.key === 'snow')?.weight || 0) / total : 0;
+    });
+    const water = forecast.map((hour) => hour?.qpf || 0);
+    const present = forecast.map((hour) => (hour ? 1 : 0));
+    const weights = [snowWater, water, present].find((list) => list.some((v) => v > 0)) || present;
+    const weightTotal = weights.reduce((sum, v) => sum + v, 0);
+    locals.forEach((local, i) => {
+      const inches = forecast[i]
+        ? block.inches * (left / block.hours) * (weights[i] / weightTotal)
+        : block.inches / block.hours;
+      depth.set(local, (depth.get(local) || 0) + inches);
+    });
+  }
+  return depth;
 }
 
 export async function fetchDwml(latitude, longitude) {
@@ -329,17 +418,21 @@ export async function fetchHistory(latitude, longitude, timeZone) {
   if (!hourly || !Array.isArray(hourly.time)) throw new Error('Open-Meteo history response was incomplete.');
   const num = (value) => (value === null || value === undefined || !Number.isFinite(Number(value)) ? null : Number(value));
   const map = new Map();
+  // Temperature and humidity are readings at the timestamp, but precipitation values
+  // (and the weather code derived from them) describe the hour before it. The hour
+  // starting at time[i] therefore takes its precipitation from the next entry.
   for (let i = 0; i < hourly.time.length; i += 1) {
+    const p = i + 1;
     const key = `${hourly.time[i]}:00`;
     map.set(key, {
       tempF: num(hourly.temperature_2m?.[i]),
       rh: num(hourly.relative_humidity_2m?.[i]),
-      pop: num(hourly.precipitation_probability?.[i]),
-      precipIn: num(hourly.precipitation?.[i]) ?? 0,
-      rainIn: num(hourly.rain?.[i]) ?? 0,
-      showersIn: num(hourly.showers?.[i]) ?? 0,
-      snowfallIn: num(hourly.snowfall?.[i]) ?? 0,
-      weatherCode: num(hourly.weather_code?.[i]),
+      pop: num(hourly.precipitation_probability?.[p]),
+      precipIn: num(hourly.precipitation?.[p]) ?? 0,
+      rainIn: num(hourly.rain?.[p]) ?? 0,
+      showersIn: num(hourly.showers?.[p]) ?? 0,
+      snowfallIn: num(hourly.snowfall?.[p]) ?? 0,
+      weatherCode: num(hourly.weather_code?.[p]),
     });
   }
   return map;
@@ -415,18 +508,24 @@ export function nightBands(startDate, latitude, longitude, timeZone) {
  *  Precipitation typing (forecast + recent history)
  * ------------------------------------------------------------------ */
 
+const isSleet = (type) => type.includes('sleet') || type.includes('ice pellet');
+
 function forecastTypesFor(hour) {
   const weights = new Map();
+  let sleet = 0;
   for (const condition of hour.weather || []) {
     const type = String(condition.type || '').toLowerCase();
     let key = null;
     if (type.includes('thunder')) key = 'thunder';
     else if (type.includes('snow') || type.includes('flurr')) key = 'snow';
     else if (type.includes('rain') || type.includes('drizzle') || type.includes('shower')) key = 'rain';
-    if (!key) continue;
     const weight = COVERAGE_PCT[condition.coverage] || 20;
+    if (!key && isSleet(type)) sleet = Math.max(sleet, weight);
+    if (!key) continue;
     weights.set(key, Math.max(weights.get(key) || 0, weight));
   }
+  // Sleet mixed with a named type stays part of that type, so its totals don't change.
+  if (!weights.size && sleet) weights.set('sleet', sleet);
   return normalizeTypes([...weights.entries()].map(([key, weight]) => ({ key, weight })));
 }
 
@@ -449,7 +548,8 @@ function conditionFromForecast(hour) {
   const types = (hour.weather || []).map((w) => String(w.type || '').toLowerCase());
   if (types.some((t) => t.includes('thunder'))) return 'thunder';
   if (types.some((t) => t.includes('snow') || t.includes('flurr'))) return 'snow';
-  if (types.some((t) => t.includes('rain') || t.includes('drizzle') || t.includes('shower') || t.includes('freezing') || t.includes('sleet'))) return 'rain';
+  if (types.some((t) => t.includes('rain') || t.includes('drizzle') || t.includes('shower'))) return 'rain';
+  if (types.some(isSleet)) return 'sleet';
   const sky = hour.sky == null ? 0 : hour.sky;
   if (sky >= 78) return 'cloudy';
   if (sky >= 35) return 'partly';
@@ -463,7 +563,8 @@ const THUNDER_CODES = new Set([95, 96, 99]);
 function pastTypesFor(om) {
   const code = om.weatherCode == null ? null : Number(om.weatherCode);
   const rainAmount = (om.rainIn || 0) + (om.showersIn || 0);
-  const snowAmount = om.snowfallIn || 0;
+  // Open-Meteo's snowfall is depth at a fixed 7:1; convert to water to compare with rain.
+  const snowAmount = (om.snowfallIn || 0) / 7;
   if (THUNDER_CODES.has(code)) return [{ key: 'thunder', weight: 1 }];
 
   const types = [];
@@ -481,7 +582,11 @@ function normalizeTypes(types) {
   return [...merged.entries()].map(([key, weight]) => ({ key, weight }));
 }
 
-function hourFromForecast(fh, source) {
+function withUntyped(types, pop) {
+  return types.length || !(pop > 0) ? types : [{ key: 'other', weight: 1 }];
+}
+
+function hourFromForecast(fh, source, snowIn = null) {
   return {
     local: fh.local,
     date: fh.date,
@@ -489,8 +594,9 @@ function hourFromForecast(fh, source) {
     tempF: fh.tempF,
     rh: fh.rh,
     pop: fh.pop == null ? 0 : fh.pop,
-    types: forecastTypesFor(fh),
+    types: withUntyped(forecastTypesFor(fh), fh.pop),
     qpf: fh.qpf == null ? 0 : fh.qpf,
+    snowIn, // depth; null when weather.gov hasn't published one
     kind: conditionFromForecast(fh),
     source,
   };
@@ -505,8 +611,9 @@ function hourFromHistory(om, local) {
     tempF: om.tempF,
     rh: om.rh,
     pop,
-    types: normalizeTypes(pastTypesFor(om)),
+    types: withUntyped(normalizeTypes(pastTypesFor(om)), pop),
     qpf: om.precipIn || 0,
+    snowIn: om.snowfallIn || 0,
     kind: conditionFromCode(om.weatherCode),
     source: 'past',
   };
@@ -516,18 +623,23 @@ function hourFromHistory(om, local) {
  *  Build the swipeable 5 AM → 5 AM pages
  * ------------------------------------------------------------------ */
 
-export function buildDays({ data, history, now, latitude = null, longitude = null, timeZone = '' }) {
+export function buildDays({ data, history, snow = null, now, latitude = null, longitude = null, timeZone = '' }) {
   const forecastByLocal = new Map(data.hours.map((hour) => [hour.local, hour]));
+  const snowDepth = snowDepthByHour(snow, forecastByLocal, timeZone);
   const days = [];
+  // Before 5 AM the current hour still belongs to the tape that began yesterday.
+  const lead = now.hour < 5 ? -1 : 0;
 
   for (let offset = 0; offset <= 7; offset += 1) {
-    const startDate = addDays(now.date, offset);
+    const dayOffset = offset + lead;
+    const startDate = addDays(now.date, dayOffset);
     const endDate = addDays(startDate, 1);
     const endLocal = `${endDate}T05:00:00`;
     const bands = latitude != null && longitude != null
       ? nightBands(startDate, Number(latitude), Number(longitude), timeZone)
       : [];
     const hours = [];
+    const skipped = [];
     let forecastComplete = true;
     let hasAny = false;
 
@@ -540,14 +652,18 @@ export function buildDays({ data, history, now, latitude = null, longitude = nul
 
       if (isPast) {
         if (historyHour) built = hourFromHistory(historyHour, local);
-        else if (forecastHour) built = hourFromForecast(forecastHour, 'past');
+        else if (forecastHour) built = hourFromForecast(forecastHour, 'past', snowDepth.get(local));
       } else if (forecastHour) {
-        built = hourFromForecast(forecastHour, 'forecast');
+        built = hourFromForecast(forecastHour, 'forecast', snowDepth.get(local));
       }
 
-      if (!isPast && !forecastHour) forecastComplete = false;
+      if (!built && isSkippedHour(local, timeZone)) skipped.push(i);
+      else if (!isPast && !forecastHour) forecastComplete = false;
       if (built) hasAny = true;
       hours.push(built);
+    }
+    for (const i of skipped) {
+      if (hours[i - 1] && hours[i + 1]) hours[i] = bridgeHour(hours[i - 1], hours[i + 1], wallSlotLocal(startDate, i));
     }
 
     if (offset === 0 && !hasAny) break;
@@ -569,12 +685,14 @@ export function buildDays({ data, history, now, latitude = null, longitude = nul
       : hours.find((h) => h && h.hour >= 9 && h.hour <= 17) || hours.find(Boolean) || null;
 
     let dateLabel;
-    if (offset === 0) dateLabel = `Today · ${formatDateShort(startDate)}`;
-    else if (offset === 1) dateLabel = `Tomorrow · ${formatDateShort(startDate)}`;
+    if (dayOffset === -1) dateLabel = `Overnight · ${formatDateShort(startDate)}`;
+    else if (dayOffset === 0) dateLabel = `Today · ${formatDateShort(startDate)}`;
+    else if (dayOffset === 1) dateLabel = `Tomorrow · ${formatDateShort(startDate)}`;
     else dateLabel = formatDateShort(startDate);
 
     days.push({
       offset,
+      dayOffset,
       startDate,
       endDate,
       startLocal: `${startDate}T05:00:00`,
