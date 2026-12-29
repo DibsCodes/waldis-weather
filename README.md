@@ -27,7 +27,7 @@ Value labels show every hour on wide screens and thin to every 2–3 hours on na
 - **Today** jumps back to the present day's 5 AM → 5 AM tape.
 - Both viewing windows show the same tape offset, so temperature/humidity and precipitation always stay aligned.
 
-Charts are drawn directly on the dotted-paper background (no cards, borders or shadows around them), so the tape slides seamlessly through the fixed window. Both chart heights adapt to the visible viewport (and shrink their padding and chrome on short windows) so the whole page fits on screen without scrolling; the header, nav, toggles and axes stay fixed.
+Charts are drawn directly on the warm paper background (no cards, borders or shadows around them), so the tape slides seamlessly through the fixed window. Both chart heights adapt to the visible viewport (and shrink their padding and chrome on short windows) so the whole page fits on screen without scrolling; the header, nav, toggles and axes stay fixed.
 
 ## Past + forecast blend (no backend)
 
@@ -91,7 +91,7 @@ URL parameters are read on load and left untouched.
 
 ```text
 index.html            Fixed page: top bar, day header/nav, two chart windows, toggles, states
-css/styles.css        Dotted-paper background, tape windows, pills, nav/Today button, safe areas
+css/styles.css        Warm paper background, tape windows, pills, nav/Today button, safe areas
 js/nws.js             weather.gov DWML + Open-Meteo history fetch/parse, night bands, type mapping,
                       blended 5 AM → 5 AM day builder
 js/chart.js           Multi-day SVG tapes: cubic lines, dots, labels, night shading, shaded

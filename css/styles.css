@@ -54,12 +54,11 @@ body {
   color: var(--ink);
   background-color: var(--paper);
   background-image:
-    radial-gradient(rgba(23, 50, 74, 0.085) 1px, transparent 1.25px),
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='.03'/%3E%3C/svg%3E"),
     radial-gradient(900px 620px at 100% -8%, rgba(244, 182, 63, 0.24), transparent 62%),
     radial-gradient(820px 620px at -8% 38%, rgba(92, 158, 199, 0.2), transparent 64%),
     linear-gradient(180deg, #f4efe5 0%, #efe9dd 100%);
-  background-size: 18px 18px, 180px 180px, auto, auto, auto;
+  background-size: 180px 180px, auto, auto, auto;
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
