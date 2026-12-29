@@ -1,24 +1,24 @@
-/* Waldi's Weather: a swipeable 5 AM → 5 AM forecast with toggles, built from
-   weather.gov forecast data and Open-Meteo recent history (no backend). */
+/* Waldi's Weather: a fixed page with two viewing windows; only the forecast
+   tape slides horizontally underneath them. Forecast data from weather.gov,
+   recent history from Open-Meteo — all client-side, no backend. */
 
 import {
   CoverageError,
-  HUMID_COLOR,
   NWS_COUNTRIES,
-  PRECIP_META,
-  TEMP_COLOR,
   buildDays,
   fetchDwml,
   fetchHistory,
   fetchNwsPoint,
+  formatDateShort,
   formatTemp,
+  formatWeekday,
   parseDwml,
   placeLabel,
   zonedNow,
 } from './nws.js';
 import {
-  buildPrecipChart,
-  buildTempChart,
+  buildPrecipTape,
+  buildTempTape,
   conditionIconSvg,
   conditionLabel,
 } from './chart.js';
@@ -42,11 +42,6 @@ const DEFAULT_PLACE = {
 const DEFAULT_TOGGLES = { temp: true, humid: true, rain: true, snow: true, thunder: true };
 const IP_URL = 'https://get.geojs.io/v1/ip/geo.json';
 
-const ARROW_UP = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V6M6.6 11.4 12 6l5.4 5.4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const ARROW_DOWN = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v13M6.6 12.6 12 18l5.4-5.4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const TRI_LEFT = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10.6 3.2 4.4 8l6.2 4.8Z" fill="currentColor"/></svg>';
-const TRI_RIGHT = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5.4 3.2 11.6 8l-6.2 4.8Z" fill="currentColor"/></svg>';
-
 const state = {
   place: null,
   data: null,
@@ -56,13 +51,19 @@ const state = {
   toggles: { ...DEFAULT_TOGGLES },
   days: [],
   now: null,
-  pageIndex: 0,
+  index: 0,
+  width: 0,
+  offsetPx: 0,
+  animRaf: 0,
+  animTo: null,
+  drag: null,
+  tempTape: null,
+  precipTape: null,
   historyFailed: false,
   requestId: 0,
   refreshing: false,
   attemptPlace: null,
-  suppressScroll: false,
-  trackWidth: 0,
+  resizeTimer: 0,
   toastTimer: 0,
 };
 
@@ -75,9 +76,20 @@ const els = {
   errorCopy: $('errorCopy'),
   retryBtn: $('retryBtn'),
   appView: $('appView'),
-  track: $('dayTrack'),
+  placeName: $('placeName'),
+  dayRelative: $('dayRelative'),
+  dayIcon: $('dayIcon'),
+  dayHigh: $('dayHigh'),
+  dayLow: $('dayLow'),
+  prevDay: $('prevDay'),
+  nextDay: $('nextDay'),
+  todayBtn: $('todayBtn'),
+  navDate: $('navDate'),
+  tempWindow: $('tempWindow'),
+  precipWindow: $('precipWindow'),
   footnote: $('footnote'),
   unitButtons: Array.from(document.querySelectorAll('.unit-toggle button')),
+  toggleButtons: Array.from(document.querySelectorAll('.toggle-pill')),
   toast: $('toast'),
 };
 
@@ -86,9 +98,6 @@ const els = {
  * ------------------------------------------------------------------ */
 
 const clamp = (value, lo, hi) => Math.min(hi, Math.max(lo, value));
-
-const escapeHtml = (value) =>
-  String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
 function readJson(key, fallback) {
   try {
@@ -217,6 +226,13 @@ function syncUnitButtons() {
   });
 }
 
+function syncToggleButtons() {
+  els.toggleButtons.forEach((button) => {
+    const key = button.dataset.toggle;
+    button.setAttribute('aria-pressed', state.toggles[key] ? 'true' : 'false');
+  });
+}
+
 function setRefreshing(value) {
   state.refreshing = value;
   if (state.data) els.appView.setAttribute('aria-busy', value ? 'true' : 'false');
@@ -230,6 +246,15 @@ function saveCache(place, xml, history, today, fetchedAt) {
     today,
     fetchedAt,
   });
+}
+
+function stopMotion() {
+  if (state.animRaf) cancelAnimationFrame(state.animRaf);
+  state.animRaf = 0;
+  state.animTo = null;
+  state.drag = null;
+  els.tempWindow.classList.remove('is-dragging');
+  els.precipWindow.classList.remove('is-dragging');
 }
 
 async function loadPlace(rawPlace, { silent = false, showErrorOnFail = true } = {}) {
@@ -276,6 +301,8 @@ async function loadPlace(rawPlace, { silent = false, showErrorOnFail = true } = 
     });
     if (!days.length) throw new Error('No forecast hours are available for this location.');
 
+    const previousIndex = state.index;
+    stopMotion();
     state.place = place;
     state.data = data;
     state.history = history;
@@ -283,16 +310,13 @@ async function loadPlace(rawPlace, { silent = false, showErrorOnFail = true } = 
     state.fetchedAt = Date.now();
     state.now = now;
     state.days = days;
-    if (!samePlace) state.pageIndex = 0;
-    state.pageIndex = clamp(state.pageIndex, 0, days.length - 1);
+    state.index = clamp(samePlace ? previousIndex : 0, 0, days.length - 1);
 
     writeJson(STORAGE.place, place);
     saveCache(place, xml, history, now.date, state.fetchedAt);
 
     showApp();
-    renderPages();
-    updateFootnote();
-    document.title = `${placeLabel(place)} · Waldi’s Weather`;
+    renderTapes();
     return true;
   } catch (error) {
     if (reqId !== state.requestId) return false;
@@ -336,138 +360,13 @@ function showError(kind) {
 }
 
 /* ------------------------------------------------------------------ *
- *  Pages + charts
+ *  Fixed header + day controls (do not move with the tape)
  * ------------------------------------------------------------------ */
-
-function togglePill(key, label, color) {
-  return `<button type="button" class="toggle-pill" data-toggle="${key}" aria-pressed="${state.toggles[key] ? 'true' : 'false'}" style="--dot:${color}"><span class="tdot" aria-hidden="true"></span>${label}</button>`;
-}
-
-function pageShellHtml(day, index) {
-  const total = state.days.length;
-  const placeText = escapeHtml(placeLabel(state.place));
-  const dateText = escapeHtml(day.dateLabel);
-  const kind = day.iconKind || 'partly';
-  const iconLabel = escapeHtml(conditionLabel(kind));
-  const high = escapeHtml(formatTemp(day.highF, state.unit));
-  const low = escapeHtml(formatTemp(day.lowF, state.unit));
-
-  return `<section class="day-page" data-page="${index}" aria-label="${dateText} forecast">
-    <div class="day-head">
-      <div class="day-where">
-        <p class="place">${placeText}</p>
-        <p class="day-date">${dateText}</p>
-      </div>
-      <div class="day-brief">
-        <span class="day-icon" role="img" aria-label="${iconLabel}" title="${iconLabel}">${conditionIconSvg(kind)}</span>
-        <div class="day-temps">
-          <span class="day-hi">${ARROW_UP}<span class="sr-only">High </span>${high}</span>
-          <span class="day-lo">${ARROW_DOWN}<span class="sr-only">Low </span>${low}</span>
-        </div>
-      </div>
-    </div>
-
-    <div class="day-nav">
-      <button class="day-nav-btn" type="button" data-nav="-1"${index === 0 ? ' disabled' : ''} aria-label="Previous day">${TRI_LEFT}<span>Prev day</span></button>
-      <button class="day-nav-btn" type="button" data-nav="1"${index === total - 1 ? ' disabled' : ''} aria-label="Next day"><span>Next day</span>${TRI_RIGHT}</button>
-    </div>
-
-    <div class="panel panel--temp">
-      <div class="chart-slot chart-slot--temp" data-page="${index}"></div>
-    </div>
-    <div class="toggles" role="group" aria-label="Temperature and humidity">
-      ${togglePill('temp', 'Temp', TEMP_COLOR)}
-      ${togglePill('humid', 'Humid', HUMID_COLOR)}
-    </div>
-
-    <div class="panel panel--precip">
-      <div class="chart-slot chart-slot--precip" data-page="${index}"></div>
-    </div>
-    <div class="toggles" role="group" aria-label="Precipitation types">
-      ${togglePill('rain', 'Rain', PRECIP_META.rain.color)}
-      ${togglePill('snow', 'Snow', PRECIP_META.snow.color)}
-      ${togglePill('thunder', 'Thunder', PRECIP_META.thunder.color)}
-    </div>
-  </section>`;
-}
-
-function capturePageFromScroll() {
-  const w = els.track.clientWidth;
-  if (!w || !state.days.length) return;
-  state.pageIndex = clamp(Math.round(els.track.scrollLeft / w), 0, state.days.length - 1);
-}
-
-function applyActivePage() {
-  const pages = els.track.querySelectorAll('.day-page');
-  pages.forEach((page, index) => {
-    const active = index === state.pageIndex;
-    page.classList.toggle('is-active', active);
-    if (active) {
-      page.removeAttribute('inert');
-      page.removeAttribute('aria-hidden');
-    } else {
-      page.setAttribute('inert', '');
-      page.setAttribute('aria-hidden', 'true');
-    }
-  });
-  updateFootnote();
-}
-
-function renderPages({ syncFromScroll = false, focusToggle = null } = {}) {
-  if (!state.days.length) return;
-  if (syncFromScroll) capturePageFromScroll();
-  state.pageIndex = clamp(state.pageIndex, 0, state.days.length - 1);
-
-  els.track.innerHTML = state.days.map((day, index) => pageShellHtml(day, index)).join('');
-
-  const firstSlot = els.track.querySelector('.chart-slot--temp');
-  const rawWidth = firstSlot ? firstSlot.getBoundingClientRect().width : 0;
-  const chartWidth = Math.max(240, Math.round(rawWidth || 320));
-
-  state.days.forEach((day, index) => {
-    const tempSlot = els.track.querySelector(`.chart-slot--temp[data-page="${index}"]`);
-    const precipSlot = els.track.querySelector(`.chart-slot--precip[data-page="${index}"]`);
-    if (tempSlot) {
-      tempSlot.innerHTML = buildTempChart({
-        width: chartWidth,
-        hours: day.hours,
-        showTemp: state.toggles.temp,
-        showHumid: state.toggles.humid,
-        unit: state.unit,
-        nowOffsetHours: day.nowOffsetHours,
-        uid: String(index),
-        dateLabel: day.dateLabel,
-        nightBands: day.nightBands || [],
-      });
-    }
-    if (precipSlot) {
-      precipSlot.innerHTML = buildPrecipChart({
-        width: chartWidth,
-        hours: day.hours,
-        show: { rain: state.toggles.rain, snow: state.toggles.snow, thunder: state.toggles.thunder },
-        unit: state.unit,
-        nowOffsetHours: day.nowOffsetHours,
-        uid: String(index),
-        dateLabel: day.dateLabel,
-        nightBands: day.nightBands || [],
-      });
-    }
-  });
-
-  state.trackWidth = els.track.clientWidth;
-  els.track.scrollLeft = state.pageIndex * state.trackWidth;
-  applyActivePage();
-
-  if (focusToggle) {
-    const button = els.track.querySelector(`.day-page[data-page="${focusToggle.page}"] .toggle-pill[data-toggle="${focusToggle.key}"]`);
-    if (button) button.focus({ preventScroll: true });
-  }
-}
 
 function updateFootnote() {
   if (!els.footnote) return;
-  const day = state.days[state.pageIndex];
-  if (state.pageIndex === 0 && state.historyFailed) {
+  const day = state.days[state.index];
+  if (state.index === 0 && state.historyFailed) {
     els.footnote.textContent = 'Past hours are unavailable right now · Forecast from weather.gov';
     return;
   }
@@ -478,16 +377,255 @@ function updateFootnote() {
   els.footnote.textContent = 'Forecast from weather.gov';
 }
 
-function goToPage(target) {
-  const count = state.days.length;
-  if (!count) return;
-  const index = clamp(target, 0, count - 1);
-  const width = els.track.clientWidth;
-  if (!width) return;
-  const left = index * width;
-  if (Math.abs(els.track.scrollLeft - left) < 2) return;
-  els.track.scrollTo({ left, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+function updateDayUI() {
+  if (!state.days.length || !state.place) return;
+  const index = clamp(state.index, 0, state.days.length - 1);
+  const day = state.days[index];
+  const weekday = formatWeekday(day.startDate, 'long');
+  const dateLabel = formatDateShort(day.startDate);
+
+  els.placeName.textContent = placeLabel(state.place);
+  els.dayRelative.textContent = index === 0 ? `Today · ${weekday}` : index === 1 ? `Tomorrow · ${weekday}` : weekday;
+  els.navDate.textContent = dateLabel;
+
+  const kind = day.iconKind || 'partly';
+  const iconLabel = conditionLabel(kind);
+  els.dayIcon.innerHTML = conditionIconSvg(kind);
+  els.dayIcon.setAttribute('aria-label', iconLabel);
+  els.dayIcon.title = iconLabel;
+  els.dayHigh.textContent = formatTemp(day.highF, state.unit);
+  els.dayLow.textContent = formatTemp(day.lowF, state.unit);
+
+  // While the tape is animating, button limits follow the destination so rapid
+  // clicks keep moving through days predictably.
+  const effective = state.animRaf && state.animTo != null ? state.animTo : index;
+  els.prevDay.disabled = effective <= 0;
+  els.nextDay.disabled = effective >= state.days.length - 1;
+  els.todayBtn.disabled = effective <= 0;
+
+  els.tempWindow.setAttribute('aria-label', `Temperature and humidity tape for ${dateLabel}, 5 AM to 5 AM. Swipe sideways or use Prev day and Next day to move the tape.`);
+  els.precipWindow.setAttribute('aria-label', `Precipitation tape for ${dateLabel}, 5 AM to 5 AM. Swipe sideways or use Prev day and Next day to move the tape.`);
+
+  updateFootnote();
+  document.title = `${placeLabel(state.place)} · ${dateLabel} · Waldi’s Weather`;
 }
+
+/* ------------------------------------------------------------------ *
+ *  Tapes: build all days side by side, then slide only the tape
+ * ------------------------------------------------------------------ */
+
+function applyTapeTransforms() {
+  const transform = `translate(${(-state.offsetPx).toFixed(2)} 0)`;
+  if (state.tempTape) state.tempTape.setAttribute('transform', transform);
+  if (state.precipTape) state.precipTape.setAttribute('transform', transform);
+}
+
+function renderTapes() {
+  if (!state.days.length) return;
+  stopMotion();
+  const measured = els.tempWindow.getBoundingClientRect().width || 320;
+  const W = Math.max(240, Math.round(measured));
+  state.width = W;
+  state.index = clamp(state.index, 0, state.days.length - 1);
+  state.offsetPx = state.index * W;
+
+  els.tempWindow.innerHTML = buildTempTape({
+    width: W,
+    days: state.days,
+    showTemp: state.toggles.temp,
+    showHumid: state.toggles.humid,
+    unit: state.unit,
+  });
+  els.precipWindow.innerHTML = buildPrecipTape({
+    width: W,
+    days: state.days,
+    show: { rain: state.toggles.rain, snow: state.toggles.snow, thunder: state.toggles.thunder },
+    unit: state.unit,
+  });
+  state.tempTape = els.tempWindow.querySelector('.chart-tape');
+  state.precipTape = els.precipWindow.querySelector('.chart-tape');
+
+  applyTapeTransforms();
+  syncToggleButtons();
+  updateDayUI();
+}
+
+function setTapeOffset(offset) {
+  state.offsetPx = offset;
+  applyTapeTransforms();
+  const W = state.width;
+  if (!W || !state.days.length) return;
+  const nearest = clamp(Math.round(offset / W), 0, state.days.length - 1);
+  if (nearest !== state.index) {
+    state.index = nearest;
+    updateDayUI();
+  }
+}
+
+function animateTapeTo(targetOffset, targetIndex) {
+  if (state.animRaf) cancelAnimationFrame(state.animRaf);
+  const start = state.offsetPx;
+  const distance = targetOffset - start;
+  const W = state.width || 1;
+  const target = clamp(targetIndex, 0, state.days.length - 1);
+
+  const finish = () => {
+    state.animRaf = 0;
+    state.animTo = null;
+    state.offsetPx = targetOffset;
+    applyTapeTransforms();
+    state.index = target;
+    updateDayUI();
+  };
+
+  if (Math.abs(distance) < 0.5 || prefersReducedMotion()) {
+    finish();
+    return;
+  }
+
+  const duration = clamp(260 + (Math.abs(distance) / W) * 90, 260, 560);
+  const t0 = performance.now();
+  state.animTo = target;
+  updateDayUI();
+
+  const step = (now) => {
+    const progress = Math.min(1, (now - t0) / duration);
+    const eased = 1 - (1 - progress) ** 3;
+    setTapeOffset(start + distance * eased);
+    if (progress < 1) {
+      state.animRaf = requestAnimationFrame(step);
+    } else {
+      finish();
+    }
+  };
+  state.animRaf = requestAnimationFrame(step);
+}
+
+function goToIndex(target) {
+  if (!state.days.length || !state.width) return;
+  const index = clamp(target, 0, state.days.length - 1);
+  animateTapeTo(index * state.width, index);
+}
+
+function goToRelative(delta) {
+  const base = state.animRaf && state.animTo != null ? state.animTo : state.index;
+  goToIndex(base + delta);
+}
+
+/* ------------------------------------------------------------------ *
+ *  Swipe / drag: only the tape moves under the fixed viewing windows
+ * ------------------------------------------------------------------ */
+
+function onPointerDown(event) {
+  if (state.days.length < 2) return;
+  if (event.pointerType === 'mouse' && event.button !== 0) return;
+  if (state.animRaf) {
+    cancelAnimationFrame(state.animRaf);
+    state.animRaf = 0;
+    state.animTo = null;
+  }
+  state.drag = {
+    pointerId: event.pointerId,
+    el: event.currentTarget,
+    startX: event.clientX,
+    startOffset: state.offsetPx,
+    lastX: event.clientX,
+    lastT: performance.now(),
+    velocity: 0,
+    moved: false,
+  };
+  event.currentTarget.classList.add('is-dragging');
+  try {
+    event.currentTarget.setPointerCapture(event.pointerId);
+  } catch {
+    /* Pointer capture is best-effort. */
+  }
+  if (event.pointerType === 'mouse') event.preventDefault();
+}
+
+function onPointerMove(event) {
+  const drag = state.drag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const W = state.width;
+  if (!W) return;
+  const now = performance.now();
+  const dx = event.clientX - drag.startX;
+  if (Math.abs(dx) > 3) drag.moved = true;
+
+  const dt = now - drag.lastT;
+  if (dt > 0) {
+    const instant = (event.clientX - drag.lastX) / dt;
+    drag.velocity = drag.velocity * 0.65 + instant * 0.35;
+    drag.lastX = event.clientX;
+    drag.lastT = now;
+  }
+
+  const maxOffset = (state.days.length - 1) * W;
+  let raw = drag.startOffset - dx;
+  // Light resistance when pulling past the first or last day.
+  if (raw < 0) raw *= 0.32;
+  else if (raw > maxOffset) raw = maxOffset + (raw - maxOffset) * 0.32;
+
+  setTapeOffset(raw);
+  if (event.cancelable) event.preventDefault();
+}
+
+function settleDrag(cancelled) {
+  const drag = state.drag;
+  if (!drag) return;
+  state.drag = null;
+  drag.el.classList.remove('is-dragging');
+  const W = state.width;
+  if (!W) return;
+
+  const maxIndex = state.days.length - 1;
+  const startIndex = clamp(Math.round(drag.startOffset / W), 0, maxIndex);
+  const current = state.offsetPx / W;
+  const nearest = clamp(Math.round(current), 0, maxIndex);
+  const idle = performance.now() - drag.lastT;
+  const velocity = cancelled || idle > 90 ? 0 : drag.velocity;
+
+  let target = nearest;
+  if (!drag.moved) {
+    target = startIndex;
+  } else if (Math.abs(velocity) > 0.28) {
+    // One swipe advances one day from where the gesture began, even on a long,
+    // fast drag across most of the viewing window.
+    target = clamp(startIndex + (velocity < 0 ? 1 : -1), 0, maxIndex);
+  }
+  animateTapeTo(target * W, target);
+}
+
+function onPointerUp(event) {
+  const drag = state.drag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  try {
+    drag.el.releasePointerCapture(event.pointerId);
+  } catch {
+    /* Already released. */
+  }
+  settleDrag(false);
+}
+
+function onPointerCancel(event) {
+  const drag = state.drag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  settleDrag(true);
+}
+
+function onWindowKeydown(event) {
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault();
+    goToRelative(-1);
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault();
+    goToRelative(1);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ *  Units, toggles, resize, boot
+ * ------------------------------------------------------------------ */
 
 function setUnit(unit) {
   if ((unit !== 'c' && unit !== 'f') || state.unit === unit) {
@@ -497,66 +635,32 @@ function setUnit(unit) {
   state.unit = unit;
   writeText(STORAGE.unit, unit);
   syncUnitButtons();
-  if (state.days.length) renderPages({ syncFromScroll: true });
+  if (state.days.length) renderTapes();
 }
 
-/* ------------------------------------------------------------------ *
- *  Events
- * ------------------------------------------------------------------ */
-
-let scrollRaf = 0;
-let resizeTimer = 0;
-
-function onTrackScroll() {
-  if (state.suppressScroll) return;
-  if (scrollRaf) return;
-  scrollRaf = requestAnimationFrame(() => {
-    scrollRaf = 0;
-    if (!state.days.length) return;
-    const width = els.track.clientWidth;
-    if (!width) return;
-    const index = clamp(Math.round(els.track.scrollLeft / width), 0, state.days.length - 1);
-    if (index !== state.pageIndex) {
-      state.pageIndex = index;
-      applyActivePage();
-    }
-  });
-}
-
-function onTrackClick(event) {
-  const toggle = event.target.closest('.toggle-pill');
-  if (toggle) {
-    const key = toggle.dataset.toggle;
-    if (!(key in state.toggles)) return;
-    const page = toggle.closest('.day-page');
-    const pageIndex = Number(page?.dataset.page ?? state.pageIndex);
-    state.toggles[key] = !state.toggles[key];
-    writeJson(STORAGE.toggles, state.toggles);
-    renderPages({ syncFromScroll: true, focusToggle: { page: pageIndex, key } });
-    return;
-  }
-
-  const nav = event.target.closest('.day-nav-btn');
-  if (nav) {
-    const page = nav.closest('.day-page');
-    const pageIndex = Number(page?.dataset.page);
-    const direction = Number(nav.dataset.nav);
-    const width = els.track.clientWidth;
-    if (!width || !Number.isFinite(direction)) return;
-    const current = Number.isFinite(pageIndex) ? pageIndex : Math.round(els.track.scrollLeft / width);
-    goToPage(current + direction);
-  }
+function onToggleClick(event) {
+  const button = event.currentTarget;
+  const key = button.dataset.toggle;
+  if (!(key in state.toggles)) return;
+  state.toggles[key] = !state.toggles[key];
+  writeJson(STORAGE.toggles, state.toggles);
+  syncToggleButtons();
+  if (state.days.length) renderTapes();
 }
 
 function onResize() {
-  clearTimeout(resizeTimer);
-  state.suppressScroll = true;
-  resizeTimer = setTimeout(() => {
-    const widthChanged = els.track.clientWidth !== state.trackWidth;
-    if (widthChanged && state.days.length) {
-      renderPages();
+  clearTimeout(state.resizeTimer);
+  state.resizeTimer = setTimeout(() => {
+    if (!state.days.length) return;
+    const nextWidth = Math.max(240, Math.round(els.tempWindow.getBoundingClientRect().width || 0));
+    if (nextWidth === state.width) return;
+    if (state.animRaf) {
+      cancelAnimationFrame(state.animRaf);
+      state.animRaf = 0;
+      if (state.animTo != null) state.index = clamp(state.animTo, 0, state.days.length - 1);
+      state.animTo = null;
     }
-    state.suppressScroll = false;
+    renderTapes();
   }, 140);
 }
 
@@ -564,19 +668,32 @@ function bindEvents() {
   els.unitButtons.forEach((button) => {
     button.addEventListener('click', () => setUnit(button.dataset.unit));
   });
+  els.toggleButtons.forEach((button) => {
+    button.addEventListener('click', onToggleClick);
+  });
 
   els.retryBtn.addEventListener('click', () => {
     if (state.attemptPlace) loadPlace(state.attemptPlace);
     else boot();
   });
 
-  els.track.addEventListener('click', onTrackClick);
-  els.track.addEventListener('scroll', onTrackScroll, { passive: true });
+  els.prevDay.addEventListener('click', () => goToRelative(-1));
+  els.nextDay.addEventListener('click', () => goToRelative(1));
+  els.todayBtn.addEventListener('click', () => goToIndex(0));
+
+  [els.tempWindow, els.precipWindow].forEach((win) => {
+    win.addEventListener('pointerdown', onPointerDown);
+    win.addEventListener('pointermove', onPointerMove);
+    win.addEventListener('pointerup', onPointerUp);
+    win.addEventListener('pointercancel', onPointerCancel);
+    win.addEventListener('lostpointercapture', onPointerCancel);
+    win.addEventListener('keydown', onWindowKeydown);
+  });
+
   window.addEventListener('resize', onResize);
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.place && state.data && !state.refreshing && Date.now() - state.fetchedAt > 15 * 60 * 1000) {
-      capturePageFromScroll();
       loadPlace(state.place, { silent: true });
     }
   });
@@ -613,11 +730,9 @@ async function boot() {
         state.now = now;
         state.days = days;
         state.historyFailed = false;
-        state.pageIndex = 0;
+        state.index = 0;
         showApp();
-        renderPages();
-        updateFootnote();
-        document.title = `${placeLabel(cachedPlace)} · Waldi’s Weather`;
+        renderTapes();
         loadPlace(state.place, { silent: true });
         return;
       }
@@ -655,12 +770,12 @@ function init() {
       if (typeof savedToggles[key] === 'boolean') state.toggles[key] = savedToggles[key];
     }
   }
+  syncToggleButtons();
 
   bindEvents();
 
   setInterval(() => {
     if (state.place && state.data && !state.refreshing && document.visibilityState !== 'hidden') {
-      capturePageFromScroll();
       loadPlace(state.place, { silent: true });
     }
   }, 15 * 60 * 1000);

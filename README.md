@@ -1,56 +1,65 @@
 # Waldi's Weather
 
-A swipeable **5 AM → 5 AM** forecast graph, built from the hand-drawn sketch and powered entirely by public browser-fetchable data — **no backend**.
+A **5 AM → 5 AM** forecast tape built from the hand-drawn sketch and public browser-fetchable data — **no backend**.
 
 **Live app:** https://dibscodes.github.io/waldis-weather/
 
-![Waldi's Weather forecast graph](assets/screenshot.jpg)
+![Waldi's Weather forecast tape](assets/screenshot.jpg)
 
 ## What's on the screen
 
-Only what the sketch calls for, drawn directly on dotted paper (no chart cards, so swiping between days stays seamless):
+The page is fixed. Only the graphs slide — like a tape moving under two viewing windows.
 
 - **Top bar** — Waldi's Weather mark + a **°F / °C** toggle.
-- **Day header** — place name, date ("Today · Tue, Dec 29"), weather icon, high/low temperatures, and **Prev day / Next day** controls.
-- **Temperature + humidity chart** — two lines interpolated with monotone cubic curves between the hourly points, so the lines bend naturally without overshooting. Every hour gets a dot; value labels appear beside the points (all hours on wide screens, thinned to every 2–3 hours on narrow screens so nothing collides). Toggle pills **TEMP** and **HUMID** sit underneath.
-- **Precipitation chart** — precipitation percentage as the height of a smooth curve; the area under it is shaded by precipitation type (**rain** green, **snow** blue, **thunder** gold). Hourly dots and percentage labels sit on the curve. Underneath are **RAIN**, **SNOW**, and **THUNDER** toggle pills and, along the bottom, a bar per wet period with a readable total label such as `Rain 0.18 in` or `Snow 0.3 mm`.
-- **Night shading** — soft shaded bands mark nighttime across both charts, using approximate sunrise/sunset for that 5 AM → 5 AM window.
+- **Day header** — place name, relative day ("Today · Tuesday"), weather icon, high/low temperatures.
+- **Day controls** — `◀ Prev day` · **date label** (e.g. `Wed, Dec 30`) · `Next day ▶`, with a **Today** button under the date to jump back to the present day.
+- **Temperature + humidity tape** (top viewing window) — cubic Hermite curves between hourly points, hourly dots, value labels (`43°`, `78%`), night shading, a top time ruler and a bottom time ruler shared with the precipitation tape. **TEMP** and **HUMIDITY** toggles sit underneath.
+- **Precipitation tape** (bottom viewing window) — precipitation percentage as the height of a smooth curve, area shaded by type (**rain** green, **snow** blue, **thunder** gold), hourly dots and percentage labels, night shading, and total bars along the bottom. **RAIN**, **SNOW**, and **THUNDER** toggles sit underneath.
 
-Swipe the day left or right (or use Prev day / Next day). Each page is a full 5 AM → 5 AM day, edge to edge on phones and centered on larger screens. Pages stop at the last day with a complete forecast window from weather.gov, and **Next day** disables there.
+Value labels show every hour on wide screens and thin to every 2–3 hours on narrow screens so numbers never collide. Toggles and units are remembered locally; toggling everything off shows a short prompt instead of an empty graph.
 
-Toggles and units are remembered locally. Toggling a type off removes its share of the precipitation area and recalculates the totals bar; toggling both temperature and humidity off (or all precipitation types off) shows a short prompt instead of an empty graph.
+## How the tape moves
+
+- Swipe or drag **either chart window** (touch or mouse), use **Prev day / Next day**, or focus a chart window and press `←` / `→`.
+- Only the forecast tape translates. The header, date controls, toggles, and viewing-window frames stay exactly where they are. The date label, weather icon, high/low and footnote update to the day nearest the window centre as the tape slides.
+- A quick flick moves one day from where the gesture started; a slow drag settles on whichever day is nearest. There is light rubber-band resistance past the first and last day.
+- Days run from today through the last complete 5 AM → 5 AM window the weather.gov forecast covers (currently about seven days); Prev/Next disable at the ends.
+- **Today** jumps back to the present day's 5 AM → 5 AM tape.
+- Both viewing windows show the same tape offset, so temperature/humidity and precipitation always stay aligned.
+
+Charts are drawn directly on the dotted-paper background (no cards, borders or shadows around them), so the tape slides seamlessly through the fixed window.
 
 ## Past + forecast blend (no backend)
 
-Today's page is assembled in the browser from two free sources:
+Today's tape segment is assembled in the browser from two free sources:
 
 | Part of today | Source | What it provides |
 |---|---|---|
 | Elapsed hours (5 AM → the current hour) | [Open-Meteo](https://open-meteo.com/) `past_days=1` hourly history | Temperature, relative humidity, precipitation probability, precipitation amount, weather code |
 | Current hour → 5 AM tomorrow | weather.gov hourly digital forecast (DWML) | Temperature, relative humidity, probability of precipitation, QPF, weather type/coverage, sky cover |
 
-On today's page the elapsed portion is drawn faded, with a dashed **NOW** line marking the handoff to the darker forecast portion. Future day pages use the weather.gov forecast only.
-
-Everything is fetched directly from the browser. There is no server, cron job, or database.
+On today's segment the elapsed portion is drawn faded with a dashed **NOW** marker; future days use the weather.gov forecast only. Everything is fetched directly from the browser — no server, cron job, or database.
 
 ### How the precipitation graph works
 
 - With all three type toggles on, the curve height at each hour is the NWS probability of precipitation for hours where rain, snow, or thunder is forecast. When multiple types share an hour, the area is split vertically in proportion to their categorical coverage weights (`SChc` 15%, `Chc` 40%, `Lkly` 65%, `Ocnl` 65%, `Definite` 90% — the midpoints of the ranges weather.gov shows on its graph).
-- For past hours, the precipitation probability and amount come from Open-Meteo's recent history; type is inferred from its weather code and rain/snow amounts.
-- Turning a type off removes that hour's share for the disabled type and scales the height to the shown types, so the area always matches the enabled toggles.
-- The totals bar under the curve groups contiguous hours with precipitation into events. Each bar sums hourly QPF (forecast) / precipitation (history) for the shown types and is labelled with the dominant type and total.
-- **Readable totals labels:** if the full label fits inside its bar, it is placed there. Otherwise it goes on the first free row directly below the bars (centred under its bar, nudged in bounds, or tucked beside it), with up to three rows reserved so nearby showers never overlap. The chart height reserves that space, and the time axis sits below it. Label placement was checked for overlap and clipping across several locations and screen widths in both °F and °C.
+- For past hours, precipitation probability and amount come from Open-Meteo's recent history; type is inferred from its weather code and rain/snow amounts.
+- Turning a type off removes that type's share of the hourly area/QPF and scales the curve to the types still shown.
+- **Totals for every selected type:** each contiguous wet period gets a bar whose QPF is apportioned by type weight for that period. A single-type period reads e.g. `Rain 0.18 in`; a mixed period lists each selected type, e.g. `Rain 0.01 · Snow 0.01 in` (or `Rain 0.4 · Snow 0.2 mm`). The bar itself is split into colored type segments for mixed periods. Turning a type off removes it from both the bar and the label.
+- **Readable labels:** if the full label fits inside its bar it sits there; otherwise it goes on the first free row directly below the bars — centred under its bar (nudged in bounds) or tucked beside it, with up to three rows reserved. The time axis sits below those rows.
 - Only **rain, snow, and thunder** are graphed, matching the three toggles in the sketch. Freezing rain, sleet, and hours where the NWS gives a probability without a specific precipitation type are not shaded.
+- **Mixed-type QPF is an apportioned estimate.** weather.gov's digital forecast gives total QPF plus categorical type coverage, not separate rain/snow/liquid amounts, so a mixed period's per-type totals are split by each hour's type weights.
+
+Label placement (value labels, axes, time rulers and totals labels) is checked for overlap and clipping across multiple locations, screen widths (320–1280px) and both °F and °C.
 
 ## Data notes and limits
 
 - **United States only.** weather.gov's National Weather Service data covers the US and its territories.
-- **Past data is recent model history, not a specific airport station.** It keeps the whole graph consistent and supplies precipitation probability, which station observations do not. It can differ slightly from the forecast at the NOW boundary.
+- **Past data is recent model history, not a specific airport station.** It keeps the whole tape consistent and supplies precipitation probability, which station observations do not. It can differ slightly from the forecast at the NOW boundary.
 - **If Open-Meteo is unavailable**, the app still renders today's forecast portion and the footnote changes to "Past hours are unavailable right now".
-- **Night shading** is calculated locally from the date and coordinates with the NOAA sunrise/sunset approximation; it is accurate to within a few minutes and is skipped where the sun does not rise or set.
-- **Precipitation totals** on forecast hours use the NWS QPF field; past hours use Open-Meteo precipitation. Amounts are shown in inches for °F and millimetres for °C.
-- **Refreshing:** the page refetches every 15 minutes while visible and when you return to the tab after 15+ minutes. The most recent forecast/history is cached in `localStorage` for the current day so reopening paints immediately, then refreshes silently. Fetches only happen when the page is open — there is no background sync.
-- **Day icon** comes from the noon hour of that 5 AM → 5 AM page (or the nearest daytime hour): forecast weather types/sky cover for future hours, Open-Meteo weather code for elapsed hours.
+- **Night shading** is calculated locally from the date and coordinates with the NOAA sunrise/sunset approximation; it is accurate to within a few minutes and skipped where the sun does not rise or set.
+- **Refreshing:** the page refetches every 15 minutes while visible and when you return to the tab after 15+ minutes. The most recent forecast/history is cached in `localStorage` for the current day so reopening paints immediately, then refreshes silently. Fetches only happen while the page is open — there is no background sync.
+- **Day icon** comes from the noon hour of that 5 AM → 5 AM day (or the nearest daytime hour): forecast weather types/sky cover for future hours, Open-Meteo weather code for elapsed hours.
 - weather.gov's `digitalDWML` endpoint is the "Get as XML" link on the hourly graph view, not the formal `api.weather.gov` JSON API; it could change independently. `api.weather.gov` is only used to resolve a name/time zone for bare coordinate URLs.
 - This is an independent project, not affiliated with NOAA or the National Weather Service.
 
@@ -68,7 +77,7 @@ The live site is deployed from `main` to GitHub Pages.
 
 ## Location
 
-First visit: the app approximates the city from the IP address (geo.js) and falls back to Yonkers, NY. The result is saved locally. No search or location button is shown, since the sketch doesn't call for one.
+First visit: the app approximates the city from the IP address (geo.js) and falls back to Yonkers, NY; the result is saved locally. There is no search or location button, matching the sketch.
 
 To open a specific place, add latitude/longitude to the URL (name, state, and IANA time zone are optional; they are resolved through the NWS points API if omitted):
 
@@ -81,12 +90,14 @@ URL parameters are read on load and left untouched.
 ## Project layout
 
 ```text
-index.html            App shell: top bar, unit toggle, loading/error states, day track
-css/styles.css        Dotted-paper background, flat full-bleed swipe track, pills, responsive + safe-area layout
-js/nws.js             weather.gov DWML fetch/parse, Open-Meteo history fetch, night bands, type mapping,
+index.html            Fixed page: top bar, day header/nav, two chart windows, toggles, states
+css/styles.css        Dotted-paper background, tape windows, pills, nav/Today button, safe areas
+js/nws.js             weather.gov DWML + Open-Meteo history fetch/parse, night bands, type mapping,
                       blended 5 AM → 5 AM day builder
-js/chart.js           Temperature/humidity SVG, precipitation area SVG, totals bars + labels, weather icons
-js/app.js             Day paging/swipe state, toggles, units, caching, refresh
+js/chart.js           Multi-day SVG tapes: cubic lines, dots, labels, night shading, shaded
+                      precipitation area, multi-type totals bars, time rulers, weather icons
+js/app.js             Tape offset + drag/flick animation, fixed header/day UI, toggles, units,
+                      caching, refresh
 assets/fonts/         Self-hosted Fraunces + Inter (SIL OFL; licenses included)
 assets/favicon.svg    Favicon
 assets/apple-touch-icon.png  Home Screen icon

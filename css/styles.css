@@ -273,34 +273,11 @@ h1 {
   box-shadow: 0 5px 12px -5px rgba(10, 25, 40, 0.6);
 }
 
-/* Swipeable day track ------------------------------------------------------ */
+/* Fixed page + moving tapes ----------------------------------------------- */
 
-.day-track {
-  display: flex;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x mandatory;
-  overscroll-behavior-x: contain;
-  -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  contain: paint;
-  -webkit-user-select: none;
-  user-select: none;
-}
-
-.day-track::-webkit-scrollbar {
-  display: none;
-}
-
-.day-page {
-  flex: 0 0 100%;
-  min-width: 0;
-  scroll-snap-align: start;
-  scroll-snap-stop: always;
-  padding-top: 6px;
+#appView {
   padding-right: max(var(--gutter), env(safe-area-inset-right));
-  padding-bottom: 10px;
+  padding-bottom: 8px;
   padding-left: max(var(--gutter), env(safe-area-inset-left));
 }
 
@@ -402,15 +379,15 @@ h1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin: 0 0 6px;
+  gap: 8px;
+  margin: 0 0 8px;
 }
 
 .day-nav-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 36px;
+  height: 40px;
   padding: 0 9px;
   border: 0;
   border-radius: 11px;
@@ -442,7 +419,59 @@ h1 {
   opacity: 0.25;
 }
 
-/* Charts sit directly on the dotted paper — no cards, so swiping stays seamless */
+.day-nav-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  min-width: 96px;
+}
+
+.day-nav-date {
+  font-size: 0.8rem;
+  font-weight: 750;
+  letter-spacing: 0.015em;
+  line-height: 1.1;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.today-btn {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1.5px solid var(--accent);
+  background: rgba(255, 253, 248, 0.78);
+  color: var(--accent-dark);
+  font-size: 0.57rem;
+  font-weight: 750;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  line-height: 1;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.today-btn:hover:not(:disabled) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fff;
+}
+
+.today-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.today-btn:disabled {
+  border-style: dashed;
+  border-color: rgba(23, 50, 74, 0.18);
+  background: transparent;
+  color: #99a4ad;
+}
+
+/* Charts sit directly on the dotted paper. Each chart window is fixed; only
+   the tape inside it slides horizontally. */
 
 .panel {
   position: relative;
@@ -454,14 +483,33 @@ h1 {
   box-shadow: none;
 }
 
-.chart-slot {
+.chart-window {
+  position: relative;
   width: 100%;
+  overflow: hidden;
+  border-radius: 10px;
+  cursor: grab;
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.chart-slot svg {
+.chart-window.is-dragging {
+  cursor: grabbing;
+}
+
+.chart-window:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.chart-window svg {
   display: block;
   width: 100%;
   height: auto;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 /* Toggle pills ------------------------------------------------------------- */
@@ -530,8 +578,6 @@ h1 {
 .footnote {
   min-height: 3.1em;
   margin: 10px 0 0;
-  padding-right: max(var(--gutter), env(safe-area-inset-right));
-  padding-left: max(var(--gutter), env(safe-area-inset-left));
   font-size: 0.67rem;
   line-height: 1.55;
   letter-spacing: 0.01em;
@@ -753,12 +799,8 @@ h1 {
     height: 46px;
   }
 
-  .day-page {
-    padding-top: 8px;
-    padding-bottom: 12px;
-  }
-
   .day-head {
+    padding-top: 4px;
     padding-bottom: 12px;
   }
 

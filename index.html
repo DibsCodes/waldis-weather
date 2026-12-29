@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Waldi’s Weather</title>
-  <meta name="description" content="A swipeable 5 AM to 5 AM forecast graph: temperature and humidity, precipitation chance shaded by rain, snow, or thunder, and precipitation totals. Recent history blended with the National Weather Service forecast.">
+  <meta name="description" content="A swipeable 5 AM to 5 AM forecast tape: temperature and humidity with hourly data points and labels, precipitation chance shaded by rain, snow, or thunder, precipitation totals, night shading, and a past-to-forecast blend with no backend.">
   <meta name="theme-color" content="#f2ede2">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Waldi’s Weather">
@@ -17,7 +17,7 @@
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#dayTrack">Skip to forecast</a>
+  <a class="skip-link" href="#tempWindow">Skip to forecast</a>
 
   <div class="ambient" aria-hidden="true">
     <span class="ambient-blob ambient-blob--sun"></span>
@@ -78,7 +78,58 @@
       </div>
 
       <div id="appView" hidden>
-        <div class="day-track" id="dayTrack" role="region" aria-roledescription="carousel" aria-label="Daily forecasts. Swipe sideways or use Prev day and Next day to change the day."></div>
+        <section class="day-head" aria-label="Selected day">
+          <div class="day-where">
+            <p class="place" id="placeName">—</p>
+            <p class="day-date" id="dayRelative">—</p>
+          </div>
+          <div class="day-brief">
+            <span class="day-icon" id="dayIcon" role="img" aria-label="Forecast conditions"></span>
+            <div class="day-temps">
+              <span class="day-hi">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 19V6M6.6 11.4 12 6l5.4 5.4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span class="sr-only">High </span><span id="dayHigh">—</span>
+              </span>
+              <span class="day-lo">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v13M6.6 12.6 12 18l5.4-5.4" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span class="sr-only">Low </span><span id="dayLow">—</span>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <div class="day-nav" role="group" aria-label="Change forecast day">
+          <button class="day-nav-btn" id="prevDay" type="button" aria-label="Previous day">
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10.6 3.2 4.4 8l6.2 4.8Z" fill="currentColor"/></svg>
+            <span>Prev day</span>
+          </button>
+          <div class="day-nav-center">
+            <span class="day-nav-date" id="navDate">—</span>
+            <button class="today-btn" id="todayBtn" type="button" title="Back to today" disabled>Today</button>
+          </div>
+          <button class="day-nav-btn" id="nextDay" type="button" aria-label="Next day">
+            <span>Next day</span>
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M5.4 3.2 11.6 8l-6.2 4.8Z" fill="currentColor"/></svg>
+          </button>
+        </div>
+
+        <div class="panel panel--temp">
+          <div class="chart-window" id="tempWindow" tabindex="0" role="group" aria-roledescription="forecast tape" aria-label="Temperature and humidity tape. Swipe sideways or use Prev day and Next day to move the tape."></div>
+        </div>
+        <div class="toggles" role="group" aria-label="Temperature and humidity">
+          <button type="button" class="toggle-pill" data-toggle="temp" aria-pressed="true" style="--dot:#d6532b"><span class="tdot" aria-hidden="true"></span>Temp</button>
+          <button type="button" class="toggle-pill" data-toggle="humid" aria-pressed="true" style="--dot:#2f7fb4"><span class="tdot" aria-hidden="true"></span>Humidity</button>
+        </div>
+
+        <div class="panel panel--precip">
+          <div class="chart-window" id="precipWindow" tabindex="0" role="group" aria-roledescription="forecast tape" aria-label="Precipitation tape. Swipe sideways or use Prev day and Next day to move the tape."></div>
+        </div>
+        <div class="toggles" role="group" aria-label="Precipitation types">
+          <button type="button" class="toggle-pill" data-toggle="rain" aria-pressed="true" style="--dot:#4f9a6b"><span class="tdot" aria-hidden="true"></span>Rain</button>
+          <button type="button" class="toggle-pill" data-toggle="snow" aria-pressed="true" style="--dot:#4d8fd6"><span class="tdot" aria-hidden="true"></span>Snow</button>
+          <button type="button" class="toggle-pill" data-toggle="thunder" aria-pressed="true" style="--dot:#e0a23a"><span class="tdot" aria-hidden="true"></span>Thunder</button>
+        </div>
+
         <p class="footnote" id="footnote"></p>
       </div>
     </main>
