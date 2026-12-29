@@ -29,7 +29,8 @@
   --shadow: 0 1px 2px rgba(20, 40, 60, 0.04), 0 24px 48px -34px rgba(20, 40, 60, 0.28);
   --serif: "Fraunces", Georgia, "Times New Roman", serif;
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --app-w: 860px;
+  --app-w: 1024px;
+  --gutter: 16px;
 }
 
 *,
@@ -53,10 +54,12 @@ body {
   color: var(--ink);
   background-color: var(--paper);
   background-image:
+    radial-gradient(rgba(23, 50, 74, 0.085) 1px, transparent 1.25px),
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='.03'/%3E%3C/svg%3E"),
     radial-gradient(900px 620px at 100% -8%, rgba(244, 182, 63, 0.24), transparent 62%),
     radial-gradient(820px 620px at -8% 38%, rgba(92, 158, 199, 0.2), transparent 64%),
     linear-gradient(180deg, #f4efe5 0%, #efe9dd 100%);
+  background-size: 18px 18px, 180px 180px, auto, auto, auto;
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -174,9 +177,7 @@ h1 {
   max-width: var(--app-w);
   margin: 0 auto;
   padding-top: max(16px, env(safe-area-inset-top));
-  padding-right: max(16px, env(safe-area-inset-right));
   padding-bottom: max(26px, env(safe-area-inset-bottom));
-  padding-left: max(16px, env(safe-area-inset-left));
 }
 
 .topbar {
@@ -184,7 +185,10 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 2px 2px 12px;
+  padding-top: 2px;
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+  padding-bottom: 12px;
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
 }
 
 .brand {
@@ -280,7 +284,6 @@ h1 {
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   -ms-overflow-style: none;
-  border-radius: 26px;
   contain: paint;
   -webkit-user-select: none;
   user-select: none;
@@ -295,7 +298,10 @@ h1 {
   min-width: 0;
   scroll-snap-align: start;
   scroll-snap-stop: always;
-  padding: 6px 2px 10px;
+  padding-top: 6px;
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+  padding-bottom: 10px;
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
 }
 
 /* Day header -------------------------------------------------------------- */
@@ -306,7 +312,7 @@ h1 {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px 14px;
-  padding: 4px 4px 10px;
+  padding: 4px 0 10px;
 }
 
 .day-where {
@@ -397,7 +403,7 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin: 0 2px 12px;
+  margin: 0 0 6px;
 }
 
 .day-nav-btn {
@@ -436,26 +442,20 @@ h1 {
   opacity: 0.25;
 }
 
-/* Chart panels (dotted paper) --------------------------------------------- */
+/* Charts sit directly on the dotted paper — no cards, so swiping stays seamless */
 
 .panel {
   position: relative;
-  padding: 10px 8px 5px;
-  border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  background-color: var(--panel);
-  background-image: radial-gradient(rgba(23, 50, 74, 0.11) 1px, transparent 1.25px);
-  background-size: 17px 17px;
-  background-position: 5px 4px;
-  box-shadow:
-    0 1px 2px rgba(20, 40, 60, 0.04),
-    0 24px 44px -32px rgba(20, 40, 60, 0.32),
-    0 0 0 1px rgba(23, 50, 74, 0.055);
+  padding: 6px 0 0;
+  border: 0;
+  border-top: 1px solid rgba(23, 50, 74, 0.11);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .chart-slot {
   width: 100%;
-  min-height: 120px;
 }
 
 .chart-slot svg {
@@ -529,11 +529,13 @@ h1 {
 
 .footnote {
   min-height: 3.1em;
-  margin: 10px 8px 0;
+  margin: 10px 0 0;
+  padding-right: max(var(--gutter), env(safe-area-inset-right));
+  padding-left: max(var(--gutter), env(safe-area-inset-left));
   font-size: 0.67rem;
   line-height: 1.55;
   letter-spacing: 0.01em;
-  color: #7d8a95;
+  color: #6f7d89;
   text-align: center;
 }
 
@@ -662,8 +664,8 @@ h1 {
 
 .c-axis {
   font-size: 10px;
-  font-weight: 550;
-  fill: #74828e;
+  font-weight: 600;
+  fill: #6b7a87;
   font-variant-numeric: tabular-nums;
 }
 
@@ -691,29 +693,45 @@ h1 {
 }
 
 .c-now-label {
-  font-size: 8.5px;
+  font-size: 9px;
   font-weight: 750;
   letter-spacing: 0.12em;
   fill: var(--accent-dark);
   paint-order: stroke;
-  stroke: rgba(251, 248, 242, 0.92);
-  stroke-width: 2.6px;
+  stroke: rgba(247, 242, 232, 0.94);
+  stroke-width: 3px;
   stroke-linejoin: round;
 }
 
 .c-empty {
   font-size: 11.5px;
-  font-weight: 550;
-  fill: #8a96a1;
+  font-weight: 600;
+  fill: #7c8994;
+  paint-order: stroke;
+  stroke: rgba(247, 242, 232, 0.9);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.c-label {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: rgba(247, 242, 232, 0.94);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
 }
 
 .c-bar-label {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   fill: var(--ink);
+  font-variant-numeric: tabular-nums;
   paint-order: stroke;
-  stroke: rgba(251, 248, 242, 0.88);
-  stroke-width: 2px;
+  stroke: rgba(247, 242, 232, 0.94);
+  stroke-width: 2.8px;
   stroke-linejoin: round;
 }
 
@@ -721,10 +739,9 @@ h1 {
 
 @media (min-width: 700px) {
   .app-shell {
-    padding-top: max(26px, env(safe-area-inset-top));
-    padding-right: max(28px, env(safe-area-inset-right));
-    padding-bottom: max(38px, env(safe-area-inset-bottom));
-    padding-left: max(28px, env(safe-area-inset-left));
+    --gutter: 28px;
+    padding-top: max(24px, env(safe-area-inset-top));
+    padding-bottom: max(36px, env(safe-area-inset-bottom));
   }
 
   .topbar {
@@ -737,11 +754,12 @@ h1 {
   }
 
   .day-page {
-    padding: 8px 2px 12px;
+    padding-top: 8px;
+    padding-bottom: 12px;
   }
 
   .day-head {
-    padding: 4px 4px 12px;
+    padding-bottom: 12px;
   }
 
   .day-icon {
@@ -754,14 +772,9 @@ h1 {
     font-size: 1.52rem;
   }
 
-  .panel {
-    padding: 12px 14px 7px;
-    border-radius: 26px;
-  }
-
   .toggles {
     gap: 10px;
-    margin: 12px 0 20px;
+    margin: 12px 0 18px;
   }
 
   .toggle-pill {
@@ -781,8 +794,7 @@ h1 {
 
 @media (max-width: 370px) {
   .app-shell {
-    padding-left: max(12px, env(safe-area-inset-left));
-    padding-right: max(12px, env(safe-area-inset-right));
+    --gutter: 12px;
   }
 
   .brand-mark {
@@ -811,11 +823,6 @@ h1 {
   .day-hi,
   .day-lo {
     font-size: 1.28rem;
-  }
-
-  .panel {
-    padding: 8px 5px 4px;
-    border-radius: 21px;
   }
 
   .toggle-pill {

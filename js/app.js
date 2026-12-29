@@ -266,7 +266,14 @@ async function loadPlace(rawPlace, { silent = false, showErrorOnFail = true } = 
       if (samePlace && state.history) history = state.history;
     }
 
-    const days = buildDays({ data, history, now });
+    const days = buildDays({
+      data,
+      history,
+      now,
+      latitude: place.latitude,
+      longitude: place.longitude,
+      timeZone: place.timezone,
+    });
     if (!days.length) throw new Error('No forecast hours are available for this location.');
 
     state.place = place;
@@ -430,6 +437,7 @@ function renderPages({ syncFromScroll = false, focusToggle = null } = {}) {
         nowOffsetHours: day.nowOffsetHours,
         uid: String(index),
         dateLabel: day.dateLabel,
+        nightBands: day.nightBands || [],
       });
     }
     if (precipSlot) {
@@ -441,6 +449,7 @@ function renderPages({ syncFromScroll = false, focusToggle = null } = {}) {
         nowOffsetHours: day.nowOffsetHours,
         uid: String(index),
         dateLabel: day.dateLabel,
+        nightBands: day.nightBands || [],
       });
     }
   });
@@ -588,7 +597,14 @@ async function boot() {
       const data = parseDwml(cache.xml);
       const history = Array.isArray(cache.history) ? new Map(cache.history) : null;
       const now = zonedNow(cachedPlace.timezone);
-      const days = buildDays({ data, history, now });
+      const days = buildDays({
+        data,
+        history,
+        now,
+        latitude: cachedPlace.latitude,
+        longitude: cachedPlace.longitude,
+        timeZone: cachedPlace.timezone,
+      });
       if (cache.today === now.date && days.length && days[0].full) {
         state.place = cachedPlace;
         state.data = data;

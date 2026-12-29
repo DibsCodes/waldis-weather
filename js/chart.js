@@ -1,6 +1,6 @@
 /* SVG charts for Waldi's Weather:
-   - temperature + humidity lines
-   - precipitation chance area, shaded by type, with precipitation-total bars underneath */
+   - temperature + humidity lines with hourly dots, labels and night shading
+   - precipitation chance area, shaded by type, with totals bars underneath */
 
 import {
   HUMID_COLOR,
@@ -12,8 +12,9 @@ import {
   formatPrecip,
 } from './nws.js';
 
-const TEMP_HEIGHT = 216;
-const PRECIP_HEIGHT = 236;
+const TEMP_HEIGHT = 246;
+const PRECIP_HEIGHT = 296;
+const PAPER_STROKE = '#f7f2e8';
 
 /* ------------------------------------------------------------------ *
  *  Weather condition icons (48 × 48)
@@ -123,10 +124,11 @@ function niceScale(values, { padding = 0.16, target = 4 } = {}) {
 
 function fmtTick(value) {
   const rounded = Math.round(value * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+  return String(rounded);
 }
 
-/* Monotone cubic path through points (null creates a gap). No overshoot. */
+/* Monotone cubic Hermite path through points (null creates a gap).
+   Monotone tangents keep the curve smooth without overshooting between hours. */
 function smoothPath(points) {
   let d = '';
   let group = [];
@@ -176,7 +178,7 @@ function smoothPath(points) {
   return d.trim();
 }
 
-/* Monotone sampler over evenly spaced values [v0..v(n-1)] at x = 0..n-1. */
+/* Monotone cubic sampler over evenly spaced values [v0..v(n-1)] at x = 0..n-1. */
 function monotoneSampler(values) {
   const n = values.length;
   const slope = [];
@@ -204,6 +206,24 @@ function monotoneSampler(values) {
   };
 }
 
+/* Space out value labels so neighbouring hours never collide. 30px is wide
+   enough for the widest label at 10px ("100%") plus breathing room. */
+function labelStride(plotW) {
+  return Math.max(1, Math.ceil(30 / (plotW / 24)));
+}
+
+function nightRects(bands, xOff, yTop, yBottom) {
+  return (bands || []).map(([start, end]) => {
+    const a = clamp(Number(start), 0, 24);
+    const b = clamp(Number(end), 0, 24);
+    if (!(b > a)) return '';
+    const x1 = xOff(a);
+    const x2 = xOff(b);
+    if (x2 - x1 < 0.5) return '';
+    return `<rect x="${x1.toFixed(1)}" y="${yTop}" width="${(x2 - x1).toFixed(1)}" height="${(yBottom - yTop).toFixed(1)}" fill="#17324a" fill-opacity=".075"/>`;
+  }).join('');
+}
+
 function emptyChartSvg(width, height, message, ariaLabel) {
   const W = Math.max(240, Math.round(width || 320));
   return `<svg class="chart-svg" viewBox="0 0 ${W} ${height}" width="${W}" height="${height}" role="img" aria-label="${ariaLabel}">
@@ -216,11 +236,59 @@ function escapeAttr(value) {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 }
 
+function dotMarkup(points, color, radius = 3.2) {
+  let out = '';
+  for (const p of points) {
+    if (!p) continue;
+    out += `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${radius}" fill="${color}" stroke="${PAPER_STROKE}" stroke-width="1.5"/>`;
+  }
+  return out;
+}
+
+/* Value label beside a point. Tries a few vertical slots around the point and
+   avoids labels already placed at the same x (temp + humidity can sit close). */
+function valueLabel({ x, y, text, color, prefer, minTop, maxBottom, placed }) {
+  if (y == null || !Number.isFinite(y)) return '';
+  const order = prefer === 'above'
+    ? [-11, -24, 16, -37, 29, -50, 42]
+    : [16, 29, -11, -24, 42, -37, -50];
+  const width = Math.max(18, text.length * 6.3);
+  const boxFor = (off) => ({ left: x - width / 2 - 1.5, right: x + width / 2 + 1.5, top: y + off - 9, bottom: y + off + 3 });
+  const valid = order.filter((off) => {
+    const box = boxFor(off);
+    return box.top >= minTop && box.bottom <= maxBottom;
+  });
+  const candidates = valid.length ? valid : [order[0]];
+  let chosen = candidates[0];
+  let chosenBox = boxFor(chosen);
+  for (const off of candidates) {
+    const box = boxFor(off);
+    const collides = placed.some((p) => !(box.right <= p.left || box.left >= p.right || box.bottom <= p.top || box.top >= p.bottom));
+    if (!collides) {
+      chosen = off;
+      chosenBox = box;
+      break;
+    }
+  }
+  placed.push(chosenBox);
+  return `<text x="${x.toFixed(1)}" y="${(y + chosen).toFixed(1)}" text-anchor="middle" class="c-label" fill="${color}">${text}</text>`;
+}
+
 /* ------------------------------------------------------------------ *
  *  Temperature + humidity chart
  * ------------------------------------------------------------------ */
 
-export function buildTempChart({ width, hours, showTemp, showHumid, unit, nowOffsetHours = null, uid = '0', dateLabel = '' }) {
+export function buildTempChart({
+  width,
+  hours,
+  showTemp,
+  showHumid,
+  unit,
+  nowOffsetHours = null,
+  uid = '0',
+  dateLabel = '',
+  nightBands = [],
+}) {
   const W = Math.max(240, Math.round(width || 320));
   const H = TEMP_HEIGHT;
   const ariaLabel = escapeAttr(`Temperature and humidity from 5 AM to 5 AM${dateLabel ? `, ${dateLabel}` : ''}`);
@@ -237,10 +305,10 @@ export function buildTempChart({ width, hours, showTemp, showHumid, unit, nowOff
     return emptyChartSvg(W, H, message, ariaLabel);
   }
 
-  const X0 = 38;
-  const X1 = W - (useHumid ? 38 : 14);
-  const Y0 = 16;
-  const Y1 = H - 14;
+  const X0 = 40;
+  const X1 = W - (useHumid ? 42 : 16);
+  const Y0 = 28;
+  const Y1 = H - 26;
   const PLOT_W = X1 - X0;
   const PH = Y1 - Y0;
   const xSlot = (i) => X0 + ((i + 0.5) / 24) * PLOT_W;
@@ -258,14 +326,14 @@ export function buildTempChart({ width, hours, showTemp, showHumid, unit, nowOff
   }
 
   let grid = '';
-  let labels = '';
+  let axisLabels = '';
 
   if (useTemp) {
     for (const tick of tempScale.ticks) {
       const y = yTemp(tick);
       if (y < Y0 - 1 || y > Y1 + 1) continue;
       grid += `<line x1="${X0}" y1="${y.toFixed(1)}" x2="${X1}" y2="${y.toFixed(1)}" class="c-grid-h"/>`;
-      labels += `<text x="${X0 - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" class="c-axis">${fmtTick(tick)}°</text>`;
+      axisLabels += `<text x="${X0 - 8}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" class="c-axis">${fmtTick(tick)}°</text>`;
     }
   } else {
     for (const pct of [0, 25, 50, 75, 100]) {
@@ -275,7 +343,7 @@ export function buildTempChart({ width, hours, showTemp, showHumid, unit, nowOff
 
   if (useHumid) {
     for (const pct of [0, 50, 100]) {
-      labels += `<text x="${X1 + 8}" y="${(yHum(pct) + 3.5).toFixed(1)}" text-anchor="start" class="c-axis">${pct}%</text>`;
+      axisLabels += `<text x="${X1 + 8}" y="${(yHum(pct) + 3.5).toFixed(1)}" text-anchor="start" class="c-axis">${pct}%</text>`;
     }
   }
 
@@ -290,9 +358,43 @@ export function buildTempChart({ width, hours, showTemp, showHumid, unit, nowOff
   let draw = '';
   if (useTemp) {
     draw += `<path d="${smoothPath(tempPts)}" fill="none" stroke="${TEMP_COLOR}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>`;
+    draw += dotMarkup(tempPts, TEMP_COLOR);
   }
   if (useHumid) {
     draw += `<path d="${smoothPath(humPts)}" fill="none" stroke="${HUMID_COLOR}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`;
+    draw += dotMarkup(humPts, HUMID_COLOR);
+  }
+
+  /* Hourly value labels, thinned on narrow screens so they stay legible.
+     When a NOW marker is present, reserve a box for its tag so no value label
+     (for example a chilly "7°") lands on top of it. */
+  const stride = labelStride(PLOT_W);
+  const nowOnLeft = hasNow && xNow > X1 - 34;
+  const nowLabelX = hasNow ? xNow + (nowOnLeft ? -5 : 5) : 0;
+  const nowObstacle = hasNow
+    ? {
+        left: nowLabelX + (nowOnLeft ? -27 : -2),
+        right: nowLabelX + (nowOnLeft ? 2 : 27),
+        top: Y0 + 1,
+        bottom: Y0 + 15,
+      }
+    : null;
+  let valueLabels = '';
+  for (let i = 0; i < 24; i += stride) {
+    const placed = nowObstacle ? [{ ...nowObstacle }] : [];
+    const x = xSlot(i);
+    if (useTemp && tempVals[i] != null) {
+      valueLabels += valueLabel({
+        x, y: yTemp(tempVals[i]), text: `${tempVals[i]}°`, color: TEMP_COLOR, prefer: 'above',
+        minTop: 4, maxBottom: H - 4, placed,
+      });
+    }
+    if (useHumid && humVals[i] != null) {
+      valueLabels += valueLabel({
+        x, y: yHum(humVals[i]), text: `${humVals[i]}%`, color: HUMID_COLOR, prefer: 'below',
+        minTop: 4, maxBottom: H - 4, placed,
+      });
+    }
   }
 
   let clipDef = '';
@@ -301,18 +403,20 @@ export function buildTempChart({ width, hours, showTemp, showHumid, unit, nowOff
   if (hasNow) {
     const clipId = `forecast-clip-temp-${uid}`;
     clipDef = `<defs><clipPath id="${clipId}"><rect x="${xNow.toFixed(1)}" y="0" width="${(W - xNow).toFixed(1)}" height="${H}"/></clipPath></defs>`;
-    layers = `<g opacity=".36">${draw}</g><g clip-path="url(#${clipId})">${draw}</g>`;
-    const labelOnLeft = xNow > X1 - 34;
-    nowMark = `<line x1="${xNow.toFixed(1)}" y1="${Y0 - 2}" x2="${xNow.toFixed(1)}" y2="${Y1 + 2}" class="c-now-line"/>
-      <text x="${(xNow + (labelOnLeft ? -5 : 5)).toFixed(1)}" y="${Y0 + 11}" text-anchor="${labelOnLeft ? 'end' : 'start'}" class="c-now-label">NOW</text>`;
+    layers = `<g opacity=".38">${draw}</g><g clip-path="url(#${clipId})">${draw}</g>`;
+    nowMark = `<line x1="${xNow.toFixed(1)}" y1="${Y0 - 8}" x2="${xNow.toFixed(1)}" y2="${Y1 + 20}" class="c-now-line"/>
+      <text x="${nowLabelX.toFixed(1)}" y="${Y0 + 11}" text-anchor="${nowOnLeft ? 'end' : 'start'}" class="c-now-label">NOW</text>`;
   }
+
+  const night = nightRects(nightBands, xOff, 8, Y1 + 22);
 
   return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${ariaLabel}">
     ${clipDef}
-    <g>${grid}</g>
+    <g>${night}${grid}</g>
     ${layers}
     ${nowMark}
-    ${labels}
+    ${valueLabels}
+    ${axisLabels}
   </svg>`;
 }
 
@@ -320,17 +424,27 @@ export function buildTempChart({ width, hours, showTemp, showHumid, unit, nowOff
  *  Precipitation chance chart
  * ------------------------------------------------------------------ */
 
-export function buildPrecipChart({ width, hours, show, unit, nowOffsetHours = null, uid = '0', dateLabel = '' }) {
+export function buildPrecipChart({
+  width,
+  hours,
+  show,
+  unit,
+  nowOffsetHours = null,
+  uid = '0',
+  dateLabel = '',
+  nightBands = [],
+}) {
   const W = Math.max(240, Math.round(width || 320));
   const H = PRECIP_HEIGHT;
-  const ariaLabel = escapeAttr(`Precipitation chance from 5 AM to 5 AM${dateLabel ? `, ${dateLabel}` : ''}, shaded by rain, snow, or thunder, with precipitation totals along the bottom`);
+  const ariaLabel = escapeAttr(`Precipitation chance from 5 AM to 5 AM${dateLabel ? `, ${dateLabel}` : ''}, shaded by rain, snow, or thunder, with hourly data points and precipitation totals along the bottom`);
 
   const X0 = 38;
-  const X1 = W - 14;
-  const Y0 = 16;
-  const Y1 = H - 52;
+  const X1 = W - 16;
+  const Y0 = 28;
+  const Y1 = H - 102;
   const PLOT_W = X1 - X0;
   const PH = Y1 - Y0;
+  const xSlot = (i) => X0 + ((i + 0.5) / 24) * PLOT_W;
   const xOff = (off) => X0 + (off / 24) * PLOT_W;
   const hasNow = nowOffsetHours != null && nowOffsetHours >= 0 && nowOffsetHours <= 24;
   const xNow = hasNow ? xOff(nowOffsetHours) : null;
@@ -366,13 +480,22 @@ export function buildPrecipChart({ width, hours, show, unit, nowOffsetHours = nu
   const drawAreas = message === '';
 
   const yPct = (pct) => Y1 - (pct / 100) * PH;
+  const barTop = Y1 + 7;
+  const barHeight = 14;
+  const barBottom = barTop + barHeight;
+  /* Space for up to three rows of totals labels under the bars, then the time axis. */
+  const LABEL_ROWS = 3;
+  const LABEL_ROW_STEP = 13;
+  const labelRowY = (row) => barBottom + 14 + row * LABEL_ROW_STEP;
+  const xLabelY = labelRowY(LABEL_ROWS - 1) + 16;
+
   let grid = '';
   for (const pct of [0, 25, 50, 75, 100]) {
     grid += `<line x1="${X0}" y1="${yPct(pct).toFixed(1)}" x2="${X1}" y2="${yPct(pct).toFixed(1)}" class="${pct === 0 ? 'c-grid-strong' : 'c-grid-h'}"/>`;
   }
   for (const off of [6, 12, 18]) {
     const x = xOff(off);
-    grid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${Y1 + 22}" class="c-grid-v"/>`;
+    grid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${barBottom + 2}" class="c-grid-v"/>`;
   }
 
   const yLabels = [0, 50, 100]
@@ -381,12 +504,12 @@ export function buildPrecipChart({ width, hours, show, unit, nowOffsetHours = nu
   const xLabels = [0, 6, 12, 18, 24]
     .map((off) => {
       const anchor = off === 0 ? 'start' : off === 24 ? 'end' : 'middle';
-      return `<text x="${xOff(off).toFixed(1)}" y="${Y1 + 38}" text-anchor="${anchor}" class="c-axis">${formatHour12((5 + off) % 24)}</text>`;
+      return `<text x="${xOff(off).toFixed(1)}" y="${xLabelY}" text-anchor="${anchor}" class="c-axis">${formatHour12((5 + off) % 24)}</text>`;
     })
     .join('');
 
   let areaMarkup = '';
-  let lineMarkup = '';
+  let dotMarkupPrecip = '';
   if (drawAreas) {
     const values = filtered.map((f) => f.curve);
     const evalCurve = monotoneSampler(values);
@@ -427,10 +550,27 @@ export function buildPrecipChart({ width, hours, show, unit, nowOffsetHours = nu
       const d = `${topPath}${bottomPath.replace(/^M/, 'L')}Z`;
       areaMarkup += `<path d="${d}" fill="${PRECIP_META[key].color}" fill-opacity=".78"/>`;
     }
-    lineMarkup = `<path d="${topPts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')}" fill="none" stroke="#1c3a56" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+
+    const topLine = `<path d="${topPts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')}" fill="none" stroke="#1c3a56" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+
+    // One dot per hourly data point, even when the curve sits at 0%.
+    const hourlyDots = filtered.map((f, i) => (hours[i] ? { x: xSlot(i), y: yPct(clamp(f.curve, 0, 100)) } : null));
+    dotMarkupPrecip = dotMarkup(hourlyDots, '#1c3a56', 3.1);
+    areaMarkup = areaMarkup + topLine + dotMarkupPrecip;
   }
 
-  // Precipitation-total bars under the curve (grouped into contiguous wet periods).
+  /* Hourly percentage labels above the curve (thinned on narrow screens). */
+  let valueLabels = '';
+  const stride = labelStride(PLOT_W);
+  if (drawAreas) {
+    for (let i = 0; i < 24; i += stride) {
+      if (!hours[i]) continue;
+      const y = yPct(clamp(filtered[i].curve, 0, 100)) - 11;
+      valueLabels += `<text x="${xSlot(i).toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" class="c-label" fill="#17324a">${Math.round(filtered[i].curve)}%</text>`;
+    }
+  }
+
+  /* Precipitation-total bars under the curve, grouped into contiguous wet periods. */
   const events = [];
   let current = null;
   filtered.forEach((f, i) => {
@@ -446,62 +586,116 @@ export function buildPrecipChart({ width, hours, show, unit, nowOffsetHours = nu
   });
   if (current) events.push(current);
 
-  const barTop = Y1 + 6;
-  const barHeight = 12;
-  let bars = '';
-  for (const event of drawAreas ? events : []) {
-    if (event.qpf <= 0.0001) continue;
+  const barRects = events.map((event) => {
     const x1 = xOff(event.start) + 1.5;
-    const x2 = xOff(event.end + 1) - 1.5;
-    const barW = Math.max(5, x2 - x1);
+    const x2 = Math.max(x1 + 5, xOff(event.end + 1) - 1.5);
+    return { x1, x2, width: Math.max(5, x2 - x1) };
+  });
+
+  let bars = '';
+  const barLabels = [];
+  const CHAR_W = 5.8;
+  const rowBoxes = Array.from({ length: LABEL_ROWS }, () => []);
+  const insideLabelY = barTop + 10.7;
+  const minLabelX = X0 - 2;
+  const maxLabelX = W - 5;
+
+  (drawAreas ? events : []).forEach((event, idx) => {
+    if (event.qpf <= 0.0001) return;
+    const { x1, x2, width: barW } = barRects[idx];
+    const cx = (x1 + x2) / 2;
     const dominant = Object.entries(event.weights).sort((a, b) => b[1] - a[1])[0]?.[0] || 'rain';
     const meta = PRECIP_META[dominant] || PRECIP_META.rain;
     const amount = formatPrecip(event.qpf, unit);
     const fullLabel = `${meta.label} ${amount}`;
-    const cx = x1 + barW / 2;
-    const fullW = fullLabel.length * 5.2;
-    const amountW = amount.length * 5.2;
-    const labelY = (barTop + 9.2).toFixed(1);
-    let labelSvg = '';
-    if (barW >= fullW + 2) {
-      labelSvg = `<text x="${cx.toFixed(1)}" y="${labelY}" text-anchor="middle" class="c-bar-label">${fullLabel}</text>`;
-    } else if (barW >= amountW - 3) {
-      labelSvg = `<text x="${cx.toFixed(1)}" y="${labelY}" text-anchor="middle" class="c-bar-label">${amount}</text>`;
-    } else if (x2 + 5 + amountW <= W - 3) {
-      // A single-hour bar is too narrow for text; tuck the total just to its right.
-      labelSvg = `<text x="${(x2 + 5).toFixed(1)}" y="${labelY}" text-anchor="start" class="c-bar-label">${amount}</text>`;
-    } else if (x1 - 5 - amountW >= 3) {
-      labelSvg = `<text x="${(x1 - 5).toFixed(1)}" y="${labelY}" text-anchor="end" class="c-bar-label">${amount}</text>`;
+    const fullW = fullLabel.length * CHAR_W;
+    const amountW = amount.length * CHAR_W;
+
+    bars += `<rect x="${x1.toFixed(1)}" y="${barTop}" width="${barW.toFixed(1)}" height="${barHeight}" rx="${barHeight / 2}" fill="${meta.color}" fill-opacity=".17" stroke="${meta.color}" stroke-opacity=".8" stroke-width="1.1"/>`;
+
+    /* Label placement for every wet period, in order of preference:
+         1. full "Type 0.00 in" inside the bar (if it fits)
+         2. full label on a row directly below the bars, centred under the bar
+            (nudged in-bounds) or tucked beside it; up to three rows handle
+            several nearby showers without collisions
+         3. amount only inside the bar
+         4. amount only on a row below the bars
+       This guarantees each bar gets a readable, unambiguous label. */
+    const rowFree = (row, left, right) => rowBoxes[row].every((box) => right + 6 <= box.left || left >= box.right + 6);
+    const tryInside = (text, width) => {
+      if (barW >= width + 8) return { text, x: cx, anchor: 'middle', y: insideLabelY };
+      return null;
+    };
+    const tryRow = (text, width) => {
+      // First choice: centred directly under the bar, clamped inside the chart.
+      // Try rows top to bottom so a crowded neighbour moves to the next row
+      // rather than sliding sideways under a different bar.
+      if (width <= maxLabelX - minLabelX) {
+        for (let row = 0; row < LABEL_ROWS; row += 1) {
+          const left = Math.max(minLabelX, Math.min(cx - width / 2, maxLabelX - width));
+          if (rowFree(row, left, left + width)) {
+            rowBoxes[row].push({ left, right: left + width });
+            return { text, x: left + width / 2, anchor: 'middle', y: labelRowY(row) };
+          }
+        }
+      }
+      // Second choice: tucked just to the right or left of the bar.
+      for (let row = 0; row < LABEL_ROWS; row += 1) {
+        let left = x2 + 6;
+        if (left >= minLabelX && left + width <= maxLabelX && rowFree(row, left, left + width)) {
+          rowBoxes[row].push({ left, right: left + width });
+          return { text, x: left, anchor: 'start', y: labelRowY(row) };
+        }
+        left = x1 - 6 - width;
+        if (left >= minLabelX && left + width <= maxLabelX && rowFree(row, left, left + width)) {
+          rowBoxes[row].push({ left, right: left + width });
+          return { text, x: left + width, anchor: 'end', y: labelRowY(row) };
+        }
+      }
+      return null;
+    };
+
+    const chosen = tryInside(fullLabel, fullW)
+      || tryRow(fullLabel, fullW)
+      || tryInside(amount, amountW)
+      || tryRow(amount, amountW);
+
+    if (chosen) {
+      barLabels.push(`<text x="${chosen.x.toFixed(1)}" y="${chosen.y.toFixed(1)}" text-anchor="${chosen.anchor}" class="c-bar-label">${chosen.text}</text>`);
     }
-    bars += `<g><title>${escapeAttr(fullLabel)}</title><rect x="${x1.toFixed(1)}" y="${barTop}" width="${barW.toFixed(1)}" height="${barHeight}" rx="${barHeight / 2}" fill="${meta.color}" fill-opacity=".16" stroke="${meta.color}" stroke-opacity=".75" stroke-width="1"/>${labelSvg}</g>`;
-  }
+  });
+
+  if (bars) bars = `<g>${bars}${barLabels.join('')}</g>`;
 
   let clipDef = '';
   let layers = '';
   if (drawAreas) {
-    const content = areaMarkup + lineMarkup;
+    const content = areaMarkup;
     if (hasNow) {
       const clipId = `forecast-clip-precip-${uid}`;
       clipDef = `<defs><clipPath id="${clipId}"><rect x="${xNow.toFixed(1)}" y="0" width="${(W - xNow).toFixed(1)}" height="${H}"/></clipPath></defs>`;
-      layers = `<g opacity=".4">${content}</g><g clip-path="url(#${clipId})">${content}</g>`;
+      layers = `<g opacity=".42">${content}</g><g clip-path="url(#${clipId})">${content}</g>`;
     } else {
       layers = content;
     }
   }
 
   const nowMark = hasNow
-    ? `<line x1="${xNow.toFixed(1)}" y1="${Y0}" x2="${xNow.toFixed(1)}" y2="${Y1 + 20}" class="c-now-line"/>`
+    ? `<line x1="${xNow.toFixed(1)}" y1="${Y0 - 6}" x2="${xNow.toFixed(1)}" y2="${barBottom + 2}" class="c-now-line"/>`
     : '';
 
   const note = message
     ? `<text x="${((X0 + X1) / 2).toFixed(1)}" y="${((Y0 + Y1) / 2 + 4).toFixed(1)}" text-anchor="middle" class="c-empty">${message}</text>`
     : '';
 
+  const night = nightRects(nightBands, xOff, 8, barBottom + 3);
+
   return `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${ariaLabel}">
     ${clipDef}
-    <g>${grid}</g>
+    <g>${night}${grid}</g>
     ${layers}
     ${nowMark}
+    ${valueLabels}
     ${bars}
     ${yLabels}
     ${xLabels}

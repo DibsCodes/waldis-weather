@@ -346,6 +346,72 @@ export async function fetchHistory(latitude, longitude, timeZone) {
 }
 
 /* ------------------------------------------------------------------ *
+ *  Night shading (approximate NOAA sunrise/sunset, in hours from 5 AM)
+ * ------------------------------------------------------------------ */
+
+function solarLocalHours(isoDate, latitude, longitude, offsetHours, sunrise) {
+  const date = parseLocal(`${isoDate}T12:00:00`);
+  const start = new Date(date.getFullYear(), 0, 0);
+  const dayOfYear = Math.floor((date - start) / 86400000);
+  const rad = (deg) => (deg * Math.PI) / 180;
+  const deg = (r) => (r * 180) / Math.PI;
+  const lngHour = longitude / 15;
+  const t = dayOfYear + (((sunrise ? 6 : 18) - lngHour) / 24);
+  const M = 0.9856 * t - 3.289;
+  let L = (M + 1.916 * Math.sin(rad(M)) + 0.02 * Math.sin(rad(2 * M)) + 282.634) % 360;
+  if (L < 0) L += 360;
+  let RA = deg(Math.atan(0.91764 * Math.tan(rad(L)))) % 360;
+  if (RA < 0) RA += 360;
+  RA += Math.floor(L / 90) * 90 - Math.floor(RA / 90) * 90;
+  RA /= 15;
+  const sinDec = 0.39782 * Math.sin(rad(L));
+  const cosDec = Math.cos(Math.asin(sinDec));
+  const cosH = (Math.cos(rad(90.833)) - sinDec * Math.sin(rad(latitude))) / (cosDec * Math.cos(rad(latitude)));
+  if (cosH > 1 || cosH < -1) return null;
+  let H = sunrise ? 360 - deg(Math.acos(cosH)) : deg(Math.acos(cosH));
+  H /= 15;
+  const T = H + RA - 0.06571 * t - 6.622;
+  const UT = (((T - lngHour) % 24) + 24) % 24;
+  return (((UT + offsetHours) % 24) + 24) % 24;
+}
+
+function offsetHoursForZone(timeZone, isoDate) {
+  try {
+    const date = new Date(`${isoDate}T12:00:00Z`);
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' }).formatToParts(date);
+    const name = parts.find((p) => p.type === 'timeZoneName')?.value || '';
+    const match = name.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
+    if (!match) return 0;
+    return (match[1] === '-' ? -1 : 1) * (Number(match[2]) + Number(match[3] || 0) / 60);
+  } catch {
+    return 0;
+  }
+}
+
+/* Night bands as [startHour, endHour] offsets from the 5 AM window start. */
+export function nightBands(startDate, latitude, longitude, timeZone) {
+  const endDate = addDays(startDate, 1);
+  const off1 = offsetHoursForZone(timeZone, startDate);
+  const off2 = offsetHoursForZone(timeZone, endDate);
+  const sr1 = solarLocalHours(startDate, latitude, longitude, off1, true);
+  const ss1 = solarLocalHours(startDate, latitude, longitude, off1, false);
+  const sr2 = solarLocalHours(endDate, latitude, longitude, off2, true);
+  const bands = [];
+  const add = (a, b) => {
+    const start = Math.max(0, a);
+    const end = Math.min(24, b);
+    if (end - start > 0.03) bands.push([start, end]);
+  };
+
+  if (sr1 != null) add(0, sr1 - 5);
+  if (ss1 != null) {
+    const end = sr2 != null ? 24 + sr2 - 5 : 24;
+    add(ss1 - 5, end);
+  }
+  return bands;
+}
+
+/* ------------------------------------------------------------------ *
  *  Precipitation typing (forecast + recent history)
  * ------------------------------------------------------------------ */
 
@@ -450,7 +516,7 @@ function hourFromHistory(om, local) {
  *  Build the swipeable 5 AM → 5 AM pages
  * ------------------------------------------------------------------ */
 
-export function buildDays({ data, history, now }) {
+export function buildDays({ data, history, now, latitude = null, longitude = null, timeZone = '' }) {
   const forecastByLocal = new Map(data.hours.map((hour) => [hour.local, hour]));
   const days = [];
 
@@ -458,6 +524,9 @@ export function buildDays({ data, history, now }) {
     const startDate = addDays(now.date, offset);
     const endDate = addDays(startDate, 1);
     const endLocal = `${endDate}T05:00:00`;
+    const bands = latitude != null && longitude != null
+      ? nightBands(startDate, Number(latitude), Number(longitude), timeZone)
+      : [];
     const hours = [];
     let forecastComplete = true;
     let hasAny = false;
@@ -514,6 +583,7 @@ export function buildDays({ data, history, now }) {
       highF: temperatures.length ? Math.max(...temperatures) : null,
       lowF: temperatures.length ? Math.min(...temperatures) : null,
       iconKind: iconHour ? iconHour.kind : 'partly',
+      nightBands: bands,
       nowOffsetHours,
       dateLabel,
       hasPast: hours.some((h) => h && h.source === 'past'),
