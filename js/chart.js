@@ -13,7 +13,7 @@ import {
   TEMP_COLOR,
   displayTempF,
   formatHour12,
-} from './nws.js?v=20261229c';
+} from './nws.js?v=20261229d';
 
 const TEMP_HEIGHT = 266;
 const PRECIP_HEIGHT = 296;
@@ -360,9 +360,10 @@ export function buildTempTape({ width, days, showTemp, showHumid, unit, height }
   });
 
   let vgrid = '';
-  for (let k = 0; k <= 4 * N; k += 1) {
-    const x = xTime(k * 6);
-    vgrid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${Y1}" class="c-grid-v"/>`;
+  for (let h = 0; h <= totalHours; h += 1) {
+    const x = xTime(h);
+    const major = h % 6 === 0;
+    vgrid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${Y1}" class="${major ? 'c-grid-v' : 'c-grid-v c-grid-v--hour'}"/>`;
   }
 
   const tempPts = tempVals.map((v, u) => (v == null ? null : { x: xHour(u), y: yTemp(v) }));
@@ -587,9 +588,10 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
   });
 
   let vgrid = '';
-  for (let k = 0; k <= 4 * N; k += 1) {
-    const x = xTime(k * 6);
-    vgrid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${barBottom + 2}" class="c-grid-v"/>`;
+  for (let h = 0; h <= totalHours; h += 1) {
+    const x = xTime(h);
+    const major = h % 6 === 0;
+    vgrid += `<line x1="${x.toFixed(1)}" y1="${Y0}" x2="${x.toFixed(1)}" y2="${barBottom + 2}" class="${major ? 'c-grid-v' : 'c-grid-v c-grid-v--hour'}"/>`;
   }
 
   let areaMarkup = '';

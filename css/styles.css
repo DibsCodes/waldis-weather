@@ -728,6 +728,12 @@ h1 {
   stroke-dasharray: 2 5;
 }
 
+.c-grid-v--hour {
+  stroke: rgba(23, 50, 74, 0.045);
+  stroke-width: 0.75;
+  stroke-dasharray: none;
+}
+
 .c-grid-strong {
   stroke: rgba(23, 50, 74, 0.18);
   stroke-width: 1.1;
