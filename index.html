@@ -9,12 +9,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Waldi’s Weather">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest?v=20261229j">
+  <link rel="icon" href="assets/favicon.svg?v=20261229j" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=20261229j">
   <link rel="preload" href="assets/fonts/fraunces.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="css/styles.css?v=20261229g">
-  <script type="module" src="js/app.js?v=20261229g"></script>
+  <link rel="stylesheet" href="css/styles.css?v=20261229j">
+  <script type="module" src="js/app.js?v=20261229j"></script>
 </head>
 <body>
   <a class="skip-link" href="#tempWindow">Skip to forecast</a>
@@ -28,27 +29,16 @@
   <div class="app-shell">
     <header class="topbar">
       <a class="brand" href="./" aria-label="Waldi’s Weather home">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 48 48" focusable="false">
-            <circle cx="24" cy="24" r="24" fill="#17324A"/>
-            <path d="M18.5 13.5c-4.7 2-6.4 8.6-4.2 14.1 2.2 1.8 6.1-.9 7.3-6.4.6-2.7.1-5.8-3.1-7.7Z" fill="#B65A2F"/>
-            <circle cx="26" cy="24" r="10.5" fill="#F4B63F"/>
-            <rect x="29" y="21" width="14" height="9.5" rx="4.75" fill="#F4B63F"/>
-            <circle cx="41.5" cy="24" r="2.6" fill="#17324A"/>
-            <circle cx="28" cy="20.6" r="1.8" fill="#17324A"/>
-            <path d="M28 30.8c1.6 1.2 4 1.2 5.6.2" fill="none" stroke="#17324A" stroke-width="1.4" stroke-linecap="round"/>
-          </svg>
-        </span>
+        <span class="brand-mark" aria-hidden="true"><img src="assets/favicon.svg?v=20261229j" alt="" width="44" height="44"></span>
         <span class="brand-copy">
           <span class="brand-name">Waldi’s</span>
           <span class="brand-tag">Weather</span>
         </span>
       </a>
 
-      <div class="unit-toggle" role="group" aria-label="Forecast units">
-        <button type="button" data-unit="f" aria-pressed="true">°F</button>
-        <button type="button" data-unit="c" aria-pressed="false">°C</button>
-      </div>
+      <button class="menu-btn" id="openSettings" type="button" aria-label="Settings" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+      </button>
     </header>
 
     <main id="main">
@@ -61,23 +51,13 @@
       </div>
 
       <div class="state-card state-card--error" id="errorState" role="alert" hidden>
-        <span class="state-mark" aria-hidden="true">
-          <svg viewBox="0 0 48 48" focusable="false">
-            <circle cx="24" cy="24" r="24" fill="#17324A"/>
-            <path d="M18.5 13.5c-4.7 2-6.4 8.6-4.2 14.1 2.2 1.8 6.1-.9 7.3-6.4.6-2.7.1-5.8-3.1-7.7Z" fill="#B65A2F"/>
-            <circle cx="26" cy="24" r="10.5" fill="#F4B63F"/>
-            <rect x="29" y="21" width="14" height="9.5" rx="4.75" fill="#F4B63F"/>
-            <circle cx="41.5" cy="24" r="2.6" fill="#17324A"/>
-            <circle cx="28" cy="20.6" r="1.8" fill="#17324A"/>
-            <path d="M28 31c1.6-1 4-1 5.6 0" fill="none" stroke="#17324A" stroke-width="1.4" stroke-linecap="round"/>
-          </svg>
-        </span>
+        <span class="state-mark" aria-hidden="true"><img src="assets/icon-sad.svg?v=20261229j" alt="" width="60" height="60"></span>
         <p class="state-title" id="errorTitle">Waldi lost the signal</p>
         <p class="state-copy" id="errorCopy">weather.gov didn’t answer just now. Check your connection and try again.</p>
         <button class="button-primary" id="retryBtn" type="button">Try again</button>
       </div>
 
-      <div id="appView" hidden>
+      <div id="appView" tabindex="-1" hidden>
         <section class="day-head" aria-label="Selected day">
           <div class="day-where">
             <p class="place" id="placeName">—</p>
@@ -135,9 +115,117 @@
         </div>
 
         <p class="footnote" id="footnote"></p>
+        <button class="page-btn" id="openWear" type="button">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 10.2 8 5.8l4.5 4.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          What to wear
+        </button>
       </div>
+
+      <section id="wearView" tabindex="-1" aria-labelledby="wearTitle" hidden>
+        <button class="page-btn" id="closeWear" type="button">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 5.8 8 10.2l4.5-4.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Back to the graphs
+        </button>
+        <div class="wear-layout">
+          <div class="wear-hero">
+            <div class="wear-art" id="wearArt" aria-hidden="true"></div>
+            <div class="wear-hero-copy">
+              <p class="day-date" id="wearPlace"></p>
+              <h2 class="wear-title" id="wearTitle"></h2>
+              <p class="wear-note" id="wearNote"></p>
+            </div>
+          </div>
+          <ol class="timeline">
+            <li class="stop stop--drive" data-stop="going">
+              <div class="stop-head">
+                <h3 class="stop-label">Leave for work</h3>
+                <button class="stop-time" type="button"></button>
+              </div>
+              <p class="stop-missing" hidden>No weather for this hour right now.</p>
+              <div class="stop-body">
+                <div class="stop-art" aria-hidden="true"></div>
+                <div class="stop-copy">
+                  <p class="stop-pick"></p>
+                  <p class="stop-facts"></p>
+                </div>
+                <div class="stop-fix">
+                  <p class="stop-ask">Not right? Tap what you’d wear.</p>
+                  <div class="chips" role="group" aria-label="Leave for work: what you would wear">
+                    <button type="button" class="chip" data-layer="none">No layer</button>
+                    <button type="button" class="chip" data-layer="sweater">Sweater</button>
+                    <button type="button" class="chip" data-layer="jacket">Jacket</button>
+                    <button type="button" class="chip chip--rain" data-rain>Rain gear</button>
+                  </div>
+                  <p class="stop-learned" hidden>Using your answer. <button type="button" class="text-btn stop-undo">Undo</button></p>
+                </div>
+              </div>
+            </li>
+            <li class="stop stop--peak" data-stop="peak">
+              <div class="stop-head">
+                <h3 class="stop-label">Warmest</h3>
+                <span class="stop-time"></span>
+              </div>
+              <div class="stop-peak-body">
+                <span class="stop-icon" aria-hidden="true"></span>
+                <p class="stop-pick"></p>
+              </div>
+            </li>
+            <li class="stop stop--drive" data-stop="home">
+              <div class="stop-head">
+                <h3 class="stop-label">Leave for home</h3>
+                <button class="stop-time" type="button"></button>
+              </div>
+              <p class="stop-missing" hidden>No weather for this hour right now.</p>
+              <div class="stop-body">
+                <div class="stop-art" aria-hidden="true"></div>
+                <div class="stop-copy">
+                  <p class="stop-pick"></p>
+                  <p class="stop-facts"></p>
+                </div>
+                <div class="stop-fix">
+                  <p class="stop-ask">Not right? Tap what you’d wear.</p>
+                  <div class="chips" role="group" aria-label="Leave for home: what you would wear">
+                    <button type="button" class="chip" data-layer="none">No layer</button>
+                    <button type="button" class="chip" data-layer="sweater">Sweater</button>
+                    <button type="button" class="chip" data-layer="jacket">Jacket</button>
+                    <button type="button" class="chip chip--rain" data-rain>Rain gear</button>
+                  </div>
+                  <p class="stop-learned" hidden>Using your answer. <button type="button" class="text-btn stop-undo">Undo</button></p>
+                </div>
+              </div>
+            </li>
+          </ol>
+        </div>
+        <p class="wear-model"><span id="wearModel"></span> <button type="button" class="text-btn" id="wearReset" hidden>Start over</button></p>
+      </section>
     </main>
   </div>
+
+  <dialog class="settings" id="settings" aria-labelledby="settingsTitle">
+    <div class="settings-head">
+      <h2 class="settings-title" id="settingsTitle">Settings</h2>
+      <button class="menu-btn" id="closeSettings" type="button" aria-label="Close settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="settings-row">
+      <span id="unitsLabel">Units</span>
+      <div class="unit-toggle" role="group" aria-labelledby="unitsLabel">
+        <button type="button" data-unit="f" aria-pressed="true">°F, inches</button>
+        <button type="button" data-unit="c" aria-pressed="false">°C, mm</button>
+      </div>
+    </div>
+    <div class="settings-row">
+      <label for="timeGoing">Leave for work</label>
+      <input class="time-input" id="timeGoing" type="time" required>
+    </div>
+    <div class="settings-row">
+      <label for="timeHome">Leave for home</label>
+      <input class="time-input" id="timeHome" type="time" required aria-describedby="timeError">
+    </div>
+    <p class="settings-error" id="timeError" role="alert"></p>
+    <p class="settings-note">The times set the drives on the What to wear page.</p>
+  </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

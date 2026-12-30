@@ -10,11 +10,11 @@ A **5 AM → 5 AM** forecast tape built from the hand-drawn sketch and public br
 
 The page is fixed and sized to fit the viewport. Only the graphs slide — like a tape moving under two viewing windows.
 
-- **Top bar** — Waldi's Weather mark + a **°F / °C** toggle.
+- **Top bar** — Waldi's Weather mark + a menu button that opens **Settings**: units (°F/inches or °C/mm) and the times you leave for work and for home. Changes apply and save immediately.
 - **Day header** — place name, relative day ("Today · Tuesday"), weather icon, high/low temperatures.
 - **Day controls** — `◀ Prev day` · **date label** (e.g. `Wed, Dec 30`) · `Next day ▶`, with a **Today** button under the date to jump back to the present day.
 - **Temperature + humidity tape** (top viewing window) — Catmull-Rom spline curves through hourly points, hourly dots, value labels (`43°`, `78%`), night shading, thin vertical gridlines every hour with tick marks at both ends, a top time ruler labelled every 3 hours and a bottom time ruler shared with the precipitation tape. **TEMP** and **HUMIDITY** toggles sit underneath.
-- **Precipitation tape** (bottom viewing window) — precipitation percentage as the height of a smooth Catmull-Rom curve, area shaded by type (**rain** green, **snow** blue, **thunder** gold), hourly dots and percentage labels, night shading, thin vertical gridlines every hour with tick marks at both ends, and total bars along the bottom. **RAIN**, **SNOW**, and **THUNDER** toggles sit underneath.
+- **Precipitation tape** (bottom viewing window) — precipitation percentage as the height of a smooth Catmull-Rom curve, area shaded by type (**rain** green, **snow** blue, **thunder** gold), hourly dots and percentage labels, night shading, thin vertical gridlines every hour with tick marks at both ends, total bars along the bottom, and an hourly tick ruler above the bottom time labels. **RAIN**, **SNOW**, and **THUNDER** toggles sit underneath.
 
 Value labels show every hour on wide screens and thin to every 2–3 hours on narrow screens so numbers never collide. Toggles and units are remembered locally; toggling everything off shows a short prompt instead of an empty graph.
 
@@ -29,6 +29,16 @@ Value labels show every hour on wide screens and thin to every 2–3 hours on na
 - Both viewing windows show the same tape offset, so temperature/humidity and precipitation always stay aligned.
 
 Charts are drawn directly on the warm paper background (no cards, borders or shadows around them), so the tape slides seamlessly through the fixed window. Both chart heights adapt to the visible viewport (and shrink their padding and chrome on short windows) so the whole page fits on screen without scrolling; the header, nav, toggles and axes stay fixed.
+
+## What to wear
+
+Swipe up on the graphs (or tap **What to wear**, or press `↑` with a chart focused) to swap them for today's clothing page. Pull down, tap **Back to the graphs** or press `Esc` to return.
+
+- A vertical timeline shows **leave for work**, the **warmest** hour and **leave for home**, in time order. Drive times default to 7:00 AM and 4:00 PM, are changed in Settings (tap a time on the timeline to jump there) and are saved locally.
+- Each drive gets no layer, a **sweater** or a **jacket** from a small score built from temperature, humidity and precipitation chance. Damp air counts as colder when it is cool and warmer when it is hot. The starting point is a sweater below about 62 °F and a jacket below about 48 °F in dry air.
+- Rain gear is a second score from precipitation chance and hourly amount: an umbrella without a jacket, a hooded rain jacket with one, both in heavy rain, and a hood instead of an umbrella in snow. It is never suggested below a 10% chance.
+- **Corrections:** tap what you would wear and the weights shift just enough to agree, up to a limit per answer so one odd day can't swing it far. Tapping the choice already shown confirms it. Answers stay in `localStorage` on that device (the latest 150), and the model is re-fitted from the starting weights each time, so **Undo** and **Start over** are exact.
+- Wind is not part of the score.
 
 ## Past + forecast blend (no backend)
 
@@ -78,7 +88,7 @@ python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
-The live site is deployed from `main` to GitHub Pages.
+The live site is deployed from `main` to GitHub Pages. When icons change, bump the `?v=` tag in `index.html` and `manifest.webmanifest` so installed copies fetch them.
 
 ## Location
 
@@ -101,10 +111,16 @@ js/nws.js             weather.gov DWML + Open-Meteo history fetch/parse, night b
                       blended 5 AM → 5 AM day builder
 js/chart.js           Multi-day SVG tapes: cubic lines, dots, labels, night shading, shaded
                       precipitation area, multi-type totals bars, time rulers, weather icons
+js/wear.js            Clothing model: scores, learning from corrections, outfit wording
+js/wear-ui.js         "What to wear" page: timeline, drive times, correction buttons
+js/wear-art.js        SVG clothing artwork
+js/swipe.js           Vertical page turn between the graphs and "what to wear"
 js/app.js             Tape offset + drag/flick animation, fixed header/day UI, toggles, units,
                       caching, refresh
 assets/fonts/         Self-hosted Fraunces + Inter (SIL OFL; licenses included)
-assets/favicon.svg    Favicon
+manifest.webmanifest  Name, colours and icons for the installed web app
+assets/favicon.svg    Favicon and in-app logo (icon-sad.svg on the error screen)
+assets/icon-*.png     Installed-app icons, including a maskable one for Android
 assets/apple-touch-icon.png  Home Screen icon
 assets/screenshot.jpg README preview
 ```

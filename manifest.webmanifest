@@ -1,0 +1,34 @@
+{
+  "id": "/waldis-weather/",
+  "name": "Waldi’s Weather",
+  "short_name": "Waldi’s Weather",
+  "description": "A swipeable 5 AM to 5 AM forecast with what to wear for the drive to and from work.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f2ede2",
+  "theme_color": "#f2ede2",
+  "categories": [
+    "weather"
+  ],
+  "icons": [
+    {
+      "src": "assets/icon-192.png?v=20261229j",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-512.png?v=20261229j",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-maskable-512.png?v=20261229j",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -13,7 +13,7 @@ import {
   TEMP_COLOR,
   displayTempF,
   formatHour12,
-} from './nws.js?v=20261229g';
+} from './nws.js?v=20261229j';
 
 const TEMP_HEIGHT = 266;
 const PRECIP_HEIGHT = 296;
@@ -533,8 +533,8 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
   const barTopGap = lerp(5, 7, fit);
   const barHeight = 14;
   const rowGap = lerp(9, 14, fit);
-  const xLabelGap = lerp(10, 16, fit);
-  const bottomMargin = lerp(14, 25, fit);
+  const xLabelGap = lerp(17, 24, fit);
+  const bottomMargin = lerp(7, 17, fit);
   const bottomArea = barTopGap + barHeight + rowGap + (LABEL_ROWS - 1) * LABEL_ROW_STEP + xLabelGap + bottomMargin;
   const Y1 = H - bottomArea;
   const PH = Y1 - Y0;
@@ -856,6 +856,14 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
     ruler += `<text x="${xTime(label.xTime).toFixed(1)}" y="${xLabelY}" text-anchor="middle" class="c-axis">${label.text}</text>`;
   }
 
+  /* Hour ticks right above the bottom time labels, longer at the labelled hours. */
+  const rulerTop = xLabelY - 16;
+  let rulerTicks = `<line x1="${X0}" y1="${rulerTop.toFixed(1)}" x2="${tapeEndX.toFixed(1)}" y2="${rulerTop.toFixed(1)}" class="c-ruler"/>`;
+  for (let h = 0; h <= totalHours; h += 1) {
+    const x = xTime(h).toFixed(1);
+    rulerTicks += `<line x1="${x}" y1="${rulerTop.toFixed(1)}" x2="${x}" y2="${(rulerTop + (h % 3 ? 3 : 5.5)).toFixed(1)}" class="c-ruler"/>`;
+  }
+
   const svg = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Precipitation chance forecast tape shaded by rain, snow, or thunder, with hourly data points, percentage labels and totals for each selected precipitation type. Swipe sideways or use Prev day and Next day to move the tape.">
     <defs>
       <clipPath id="precip-plot-clip"><rect x="${X0}" y="0" width="${PLOT_W}" height="${H}"/></clipPath>
@@ -865,7 +873,7 @@ export function buildPrecipTape({ width, days, show, unit, height }) {
     </defs>
     <g class="chart-fixed">${fixed}</g>
     <g clip-path="url(#precip-plot-clip)">
-      <g class="chart-tape">${night}${vgrid}${ticks}${layers}${nowMark}${valueLabels}${messages}${bars}${barLabels}</g>
+      <g class="chart-tape">${night}${vgrid}${ticks}${layers}${nowMark}${valueLabels}${messages}${bars}${barLabels}${rulerTicks}</g>
     </g>
     <g clip-path="url(#precip-ruler-clip)">
       <g class="chart-tape-ruler">${ruler}</g>

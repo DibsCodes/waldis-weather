@@ -16,13 +16,15 @@ import {
   parseDwml,
   placeLabel,
   zonedNow,
-} from './nws.js?v=20261229g';
+} from './nws.js?v=20261229j';
 import {
   buildPrecipTape,
   buildTempTape,
   conditionIconSvg,
   conditionLabel,
-} from './chart.js?v=20261229g';
+} from './chart.js?v=20261229j';
+import { createPager, swipeAxis } from './swipe.js?v=20261229j';
+import { createWear } from './wear-ui.js?v=20261229j';
 
 const STORAGE = {
   place: 'waldis-weather:app:place:v2',
@@ -85,7 +87,15 @@ const els = {
   errorCopy: $('errorCopy'),
   retryBtn: $('retryBtn'),
   appView: $('appView'),
+  main: $('main'),
+  wearView: $('wearView'),
+  openWear: $('openWear'),
+  settings: $('settings'),
+  openSettings: $('openSettings'),
+  closeSettings: $('closeSettings'),
+  closeWear: $('closeWear'),
   shell: document.querySelector('.app-shell'),
+  topbar: document.querySelector('.topbar'),
   placeName: $('placeName'),
   dayRelative: $('dayRelative'),
   linkedBar: $('linkedBar'),
@@ -155,6 +165,31 @@ function showToast(message) {
   els.toast.classList.add('is-visible');
   clearTimeout(state.toastTimer);
   state.toastTimer = setTimeout(() => els.toast.classList.remove('is-visible'), 4000);
+}
+
+const pager = createPager({
+  main: els.main,
+  graphs: els.appView,
+  wear: els.wearView,
+  reducedMotion: prefersReducedMotion,
+  onSettle: (page) => (page === 'wear' ? els.wearView : els.appView).focus({ preventScroll: true }),
+});
+
+const wear = createWear({
+  root: els.wearView,
+  read: readJson,
+  write: writeJson,
+  toast: showToast,
+  inputs: { going: $('timeGoing'), home: $('timeHome') },
+  timeError: $('timeError'),
+  openSettings,
+});
+
+function openSettings(focusEl) {
+  if (els.settings.open) return;
+  wear.syncTimes();
+  els.settings.showModal();
+  if (focusEl instanceof HTMLElement) focusEl.focus();
 }
 
 function normalizePlace(raw) {
@@ -481,7 +516,10 @@ function viewportHeight() {
 /* Space taken by everything except the two chart windows (header, nav,
    toggles, footnote, paddings), measured from the current layout. */
 function measureNonChartHeight() {
-  const shellH = els.shell.getBoundingClientRect().height;
+  // Measured from the graph page itself, since the shell may be showing "what to wear".
+  const pad = getComputedStyle(els.shell);
+  const shellH = parseFloat(pad.paddingTop) + parseFloat(pad.paddingBottom)
+    + els.topbar.getBoundingClientRect().height + els.appView.offsetHeight;
   const tempH = els.tempWindow.getBoundingClientRect().height;
   const precipH = els.precipWindow.getBoundingClientRect().height;
   return Math.max(0, shellH - tempH - precipH);
@@ -549,6 +587,13 @@ function renderTapes() {
   applyTapeTransforms();
   syncToggleButtons();
   updateDayUI();
+  // When everything fits there is nothing to scroll, so vertical swipes can turn the page.
+  els.appView.classList.toggle('fits', els.topbar.getBoundingClientRect().bottom + els.appView.offsetHeight <= viewportHeight() + 1);
+  wear.render({
+    day: state.days.find((day) => day.dayOffset === 0) || state.days[0],
+    place: state.place,
+    unit: state.unit,
+  });
 }
 
 function setTapeOffset(days) {
@@ -627,6 +672,8 @@ function onPointerDown(event) {
     pointerId: event.pointerId,
     el: event.currentTarget,
     startX: event.clientX,
+    startY: event.clientY,
+    axis: null,
     startOffset: state.offsetDays,
     lastX: event.clientX,
     lastT: performance.now(),
@@ -649,6 +696,14 @@ function onPointerMove(event) {
   if (!plotW) return;
   const now = performance.now();
   const dx = event.clientX - drag.startX;
+  // An upward swipe turns the page instead of sliding the tape.
+  if (!drag.axis) {
+    const dy = event.clientY - drag.startY;
+    const axis = swipeAxis(dx, dy);
+    if (!axis) return;
+    drag.axis = axis === 'y' && dy < 0 ? 'y' : 'x';
+  }
+  if (drag.axis === 'y') return;
   if (Math.abs(dx) > 3) drag.moved = true;
 
   const dt = now - drag.lastT;
@@ -718,6 +773,9 @@ function onWindowKeydown(event) {
   } else if (event.key === 'ArrowRight') {
     event.preventDefault();
     goToRelative(1);
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    pager.go('wear');
   }
 }
 
@@ -769,6 +827,20 @@ function bindEvents() {
   });
   els.toggleButtons.forEach((button) => {
     button.addEventListener('click', onToggleClick);
+  });
+
+  els.openSettings.addEventListener('click', () => openSettings());
+  els.closeSettings.addEventListener('click', () => els.settings.close());
+  els.settings.addEventListener('click', (event) => {
+    // Clicks on the backdrop land on the dialog itself, outside its box.
+    const box = els.settings.getBoundingClientRect();
+    const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+    if (event.target === els.settings && event.detail && !inside) els.settings.close();
+  });
+  els.openWear.addEventListener('click', () => pager.go('wear'));
+  els.closeWear.addEventListener('click', () => pager.go('graphs'));
+  els.wearView.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') pager.go('graphs');
   });
 
   els.retryBtn.addEventListener('click', () => {

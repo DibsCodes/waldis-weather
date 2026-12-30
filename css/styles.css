@@ -203,7 +203,7 @@ h1 {
   width: clamp(34px, 4.8vh, 44px);
   height: clamp(34px, 4.8vh, 44px);
   flex-shrink: 0;
-  border-radius: 50%;
+  border-radius: 24%;
   box-shadow: 0 8px 18px -10px rgba(15, 38, 60, 0.55);
   transition: transform 0.25s ease;
 }
@@ -212,7 +212,7 @@ h1 {
   transform: rotate(-6deg) scale(1.04);
 }
 
-.brand-mark svg {
+.brand-mark img {
   width: 100%;
   height: 100%;
 }
@@ -638,6 +638,438 @@ h1 {
   transform: translate(-50%, 0);
 }
 
+/* Settings ----------------------------------------------------------------- */
+
+.menu-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.menu-btn:hover {
+  background: rgba(23, 50, 74, 0.065);
+}
+
+.menu-btn svg {
+  width: 26px;
+  height: 26px;
+}
+
+.settings {
+  width: min(380px, calc(100vw - 24px));
+  margin: max(12px, env(safe-area-inset-top)) max(12px, calc((100vw - var(--app-w)) / 2 + 12px)) auto auto;
+  padding: 14px 20px 18px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 24px 60px -16px rgba(8, 22, 38, 0.5);
+}
+
+.settings::backdrop {
+  background: rgba(23, 50, 74, 0.32);
+}
+
+.settings-head,
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.settings-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 1.45rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.settings-row {
+  min-height: 60px;
+  border-top: 1px solid var(--line);
+  font-size: 0.94rem;
+  font-weight: 650;
+}
+
+.settings .unit-toggle button {
+  min-height: 36px;
+  padding: 0 11px;
+  font-size: 0.8rem;
+}
+
+.time-input {
+  min-height: 42px;
+  padding: 4px 10px;
+  border: 1px solid rgba(23, 50, 74, 0.24);
+  border-radius: 11px;
+  background: #fffdf8;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 1rem; /* 16px keeps iOS from zooming in on focus */
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-error {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #a8391a;
+}
+
+.settings-note {
+  margin-top: 6px;
+  font-size: 0.82rem;
+  color: #586a79;
+}
+
+/* What to wear ------------------------------------------------------------- */
+
+main {
+  position: relative;
+}
+
+main.is-moving,
+main[data-page="wear"] {
+  overflow: hidden;
+}
+
+main[data-page="wear"] #appView,
+main.is-moving:not([data-page="wear"]) #wearView {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+}
+
+main[data-page="wear"]:not(.is-moving) #appView {
+  visibility: hidden;
+}
+
+#appView:focus,
+#wearView:focus {
+  outline: none; /* focused only by script when the page turns */
+}
+
+main.is-moving > * {
+  will-change: transform;
+}
+
+/* Nothing to scroll, so vertical swipes belong to the page turn. */
+#appView.fits,
+#appView.fits .chart-window {
+  touch-action: pinch-zoom;
+}
+
+.page-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: clamp(26px, 3.8vh, 36px);
+  margin: clamp(0px, 0.4vh, 6px) auto 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent-dark);
+  font-size: 0.8rem;
+  font-weight: 700;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.page-btn:focus-visible {
+  outline-offset: -3px;
+}
+
+.page-btn:hover {
+  background: rgba(23, 50, 74, 0.065);
+}
+
+.page-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+#wearView {
+  padding: 0 max(var(--gutter), env(safe-area-inset-right)) 8px max(var(--gutter), env(safe-area-inset-left));
+}
+
+.wear-layout {
+  display: grid;
+  gap: 18px;
+  margin-top: 6px;
+}
+
+.wear-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.wear-art {
+  display: flex;
+  flex: 0 0 clamp(112px, 34vw, 150px);
+}
+
+.wear-art svg {
+  flex: 1 1 0;
+  min-width: 0;
+  filter: drop-shadow(0 10px 12px rgba(23, 50, 74, 0.16));
+}
+
+.wear-art svg + svg,
+.stop-art svg + svg {
+  margin-left: -22%;
+}
+
+.wear-title {
+  margin: 4px 0 0;
+  font-family: var(--serif);
+  font-size: clamp(1.45rem, 6vw, 1.9rem);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  text-wrap: balance;
+}
+
+.wear-note {
+  margin-top: 6px;
+  font-size: 0.92rem;
+  color: var(--ink-soft);
+}
+
+.timeline {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stop {
+  position: relative;
+  padding: 0 0 22px 30px;
+}
+
+.stop::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 3px;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+}
+
+.stop--peak::before {
+  border-color: var(--gold);
+  background: var(--gold);
+}
+
+.stop:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 20px;
+  bottom: -8px;
+  left: 9px;
+  width: 2px;
+  background: rgba(23, 50, 74, 0.18);
+}
+
+.stop:last-child {
+  padding-bottom: 6px;
+}
+
+.stop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 28px;
+}
+
+.stop-label {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.stop-time {
+  font-size: 0.95rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+}
+
+button.stop-time {
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: rgba(23, 50, 74, 0.35);
+  text-underline-offset: 4px;
+}
+
+.stop-body {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 4px;
+}
+
+.stop-art {
+  display: flex;
+  width: 74px;
+}
+
+.stop-art svg {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.stop-pick {
+  font-family: var(--serif);
+  font-size: 1.18rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.stop-facts,
+.stop-ask,
+.stop-learned,
+.stop-missing,
+.wear-model {
+  font-size: 0.8rem;
+  color: #586a79;
+}
+
+.stop-facts {
+  margin-top: 3px;
+}
+
+.stop-fix {
+  grid-column: 1 / -1;
+}
+
+.stop-learned {
+  margin-top: 6px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.chip {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1.5px solid rgba(23, 50, 74, 0.24);
+  border-radius: 999px;
+  background: rgba(255, 253, 248, 0.7);
+  font-size: 0.82rem;
+  font-weight: 650;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.chip:hover {
+  border-color: var(--ink);
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+
+.chip--rain[aria-pressed="true"] {
+  border-color: #2a6f9f;
+  background: #2a6f9f;
+}
+
+.stop-peak-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stop-icon {
+  width: 38px;
+  height: 38px;
+}
+
+.text-btn {
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: var(--accent-dark);
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.wear-model {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(23, 50, 74, 0.11);
+}
+
+@media (min-width: 760px) {
+  .wear-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 56px;
+    margin-top: 14px;
+  }
+
+  .wear-hero {
+    flex-direction: column;
+    text-align: center;
+  }
+
+  .wear-art {
+    flex: 0 0 auto;
+    justify-content: center;
+    width: 100%;
+  }
+
+  .wear-art svg {
+    flex: 0 0 min(290px, 34vh);
+    width: min(290px, 34vh);
+  }
+
+  .wear-title {
+    font-size: 2.3rem;
+  }
+
+  .wear-note {
+    font-size: 1rem;
+  }
+
+  .stop-art {
+    width: 88px;
+  }
+
+  .wear-model {
+    text-align: center;
+  }
+}
+
 /* States ------------------------------------------------------------------- */
 
 .state-card {
@@ -673,7 +1105,7 @@ h1 {
   margin-bottom: 4px;
 }
 
-.state-mark svg {
+.state-mark img {
   width: 100%;
   height: 100%;
 }
@@ -763,6 +1195,11 @@ h1 {
   stroke: rgba(23, 50, 74, 0.2);
   stroke-width: 0.9;
   stroke-linecap: round;
+}
+
+.c-ruler {
+  stroke: rgba(23, 50, 74, 0.5);
+  stroke-width: 1;
 }
 
 .c-grid-strong {
@@ -876,11 +1313,6 @@ h1 {
     font-size: clamp(1.04rem, 2.6vh, 1.34rem);
   }
 
-  .unit-toggle button {
-    min-width: 40px;
-    padding: 7px 10px;
-  }
-
   .place {
     font-size: clamp(1.78rem, min(7.2vw, 4.8vh), 2.05rem);
   }
@@ -943,13 +1375,8 @@ h1 {
     font-size: 0.52rem;
   }
 
-  .unit-toggle {
-    padding: 3px;
-  }
-
-  .unit-toggle button {
-    padding: 5px 10px;
-    font-size: 0.76rem;
+  .topbar .menu-btn {
+    height: 38px;
   }
 
   .day-head {
